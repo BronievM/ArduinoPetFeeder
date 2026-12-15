@@ -18,7 +18,7 @@ jobs:
       - name: secrets.h БЕЗ секретів (вони живуть у пам'яті пристрою)
         run: |
           cp src/secrets.example.h src/secrets.h
-          sed -i "s/#define GITHUB_REPO.*/#define GITHUB_REPO      \"${GITHUB_REPOSITORY}\"/" src/secrets.h
+          sed -i "s|#define GITHUB_REPO.*|#define GITHUB_REPO      \"${GITHUB_REPOSITORY}\"|" src/secrets.h
       - name: Версія прошивки = тег
         run: sed -i "s/#define FW_VERSION .*/#define FW_VERSION \"${GITHUB_REF_NAME#v}\"/" src/config.h
       - run: pio run
