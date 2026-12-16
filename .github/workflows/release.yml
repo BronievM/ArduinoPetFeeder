@@ -1,43 +1,73 @@
-# Автозбірка прошивки на GitHub: створи тег (наприклад v1.1.0) → з'явиться реліз із firmware.bin,
-# який годівниця побачить у ⚙️ Меню → ⬆️ Прошивка → 🔍 Перевірити GitHub.
-# Покласти в репозиторій як .github/workflows/release.yml. Потрібні також tools/sign_firmware.py і src/signing_key.h (відкритий ключ — його можна комітити). Шляхи (src/, secrets.example.h) підлаштуй під свій проєкт.
 name: Release firmware
+
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - "v*"
+
 permissions:
   contents: write
+
 jobs:
   build:
+    name: Build and publish firmware
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.11" }
-      - run: pip install platformio
-      - name: secrets.h БЕЗ секретів (вони живуть у пам'яті пристрою)
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        run: python -m pip install platformio
+
+      - name: Configure firmware without device secrets
         run: |
           cp src/secrets.example.h src/secrets.h
           sed -i "s|#define GITHUB_REPO.*|#define GITHUB_REPO      \"${GITHUB_REPOSITORY}\"|" src/secrets.h
-      - name: Версія прошивки = тег
-        run: sed -i "s/#define FW_VERSION .*/#define FW_VERSION \"${GITHUB_REF_NAME#v}\"/" src/config.h
-      - run: pio run
-      - name: Знайти firmware.bin
-        run: echo "FW=$(find .pio/build -name firmware.bin | head -n1)" >> "$GITHUB_ENV"
-      - name: Підписати прошивку (секрет FW_SIGNING_KEY — вміст signing_private.pem)
+
+      - name: Set firmware version from tag
+        run: sed -i "s|#define FW_VERSION .*|#define FW_VERSION \"${GITHUB_REF_NAME#v}\"|" src/config.h
+
+      - name: Build firmware
+        run: pio run
+
+      - name: Find firmware image
+        run: |
+          firmware="$(find .pio/build -type f -name firmware.bin -print -quit)"
+          if [ -z "$firmware" ]; then
+            echo "::error::firmware.bin was not produced"
+            exit 1
+          fi
+          echo "FW=$firmware" >> "$GITHUB_ENV"
+
+      - name: Sign firmware
         env:
           FW_SIGNING_KEY: ${{ secrets.FW_SIGNING_KEY }}
         run: |
-          if [ -n "$FW_SIGNING_KEY" ]; then
-            pip install cryptography
-            printf '%s\n' "$FW_SIGNING_KEY" > key.pem
-            python3 tools/sign_firmware.py "$FW" key.pem signed.bin
-            mv signed.bin "$FW"          # у релізі лежить підписаний файл під тим самим ім'ям firmware.bin
-            rm -f key.pem
-          else
-            echo "::warning::FW_SIGNING_KEY не задано — прошивка буде НЕпідписаною"
+          set -euo pipefail
+
+          if [ -z "${FW_SIGNING_KEY:-}" ]; then
+            echo "::error::Repository Actions secret FW_SIGNING_KEY is required"
+            exit 1
           fi
-      - uses: softprops/action-gh-release@v2
+
+          python -m pip install cryptography
+          key_file="$(mktemp)"
+          signed_file="$(mktemp)"
+          trap 'rm -f "$key_file" "$signed_file"' EXIT
+
+          printf '%s\n' "$FW_SIGNING_KEY" > "$key_file"
+          python tools/sign_firmware.py "$FW" "$key_file" "$signed_file"
+          mv "$signed_file" "$FW"
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
         with:
           files: ${{ env.FW }}
           generate_release_notes: true
