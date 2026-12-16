@@ -11,6 +11,7 @@ void settingsLoad() {
   cfg.useScale        = prefs.getBool("enScale", false);
   cfg.useSonar        = prefs.getBool("enSonar", false);
   cfg.calFactor       = prefs.getFloat("calFactor", -420.0f);
+  cfg.scaleOffset     = prefs.getLong("scaleOffset", 0);
   cfg.ledMode         = prefs.getInt("ledMode", 2);
   cfg.bowlSkipG       = prefs.getFloat("bowlSkipG", 0);
   cfg.otaAllowed      = prefs.getBool("otaOk", true);
@@ -32,6 +33,7 @@ void settingsSave() {
   prefs.putBool("enScale", cfg.useScale);
   prefs.putBool("enSonar", cfg.useSonar);
   prefs.putFloat("calFactor", cfg.calFactor);
+  prefs.putLong("scaleOffset", cfg.scaleOffset);
   prefs.putInt("ledMode", cfg.ledMode);
   prefs.putFloat("bowlSkipG", cfg.bowlSkipG);
   prefs.putBool("otaOk", cfg.otaAllowed);

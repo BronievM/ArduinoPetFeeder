@@ -17,6 +17,8 @@ class Preferences {
   size_t putUInt(const char* k, uint32_t v) { g_nvs[ns][k] = v; return 4; }
   int getInt(const char* k, int d = 0) { auto& m = g_nvs[ns]; return m.count(k) ? (int)m[k] : d; }
   size_t putInt(const char* k, int v) { g_nvs[ns][k] = v; return 4; }
+  int32_t getLong(const char* k, int32_t d = 0) { auto& m = g_nvs[ns]; return m.count(k) ? (int32_t)m[k] : d; }
+  size_t putLong(const char* k, int32_t v) { g_nvs[ns][k] = v; return 4; }
   bool getBool(const char* k, bool d = false) { auto& m = g_nvs[ns]; return m.count(k) ? m[k] != 0 : d; }
   size_t putBool(const char* k, bool v) { g_nvs[ns][k] = v; return 1; }
   float getFloat(const char* k, float d = 0) { auto& m = g_nvs_f[ns]; return m.count(k) ? m[k] : d; }

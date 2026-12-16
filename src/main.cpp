@@ -19,6 +19,8 @@
 #include "bot_ui.h"
 
 // Неблокуюче підтримання Wi-Fi: розклад годування від мережі не залежить.
+static uint32_t wifiUnavailableSince = 0;
+
 static void wifiConnect() {
   String ssid = Credentials::wifiSsid(), pass = Credentials::wifiPassword();
   WiFi.begin(ssid.c_str(), pass.c_str());
@@ -27,25 +29,43 @@ static void wifiConnect() {
 static void wifiMaintain() {
   static uint32_t lastTry = 0;
   static bool wasUp = false;
+  static bool portalWasActive = false;
 
   if (Credentials::portalActive()) {
+    portalWasActive = true;
     Credentials::portalTick();
     return;
+  }
+  if (portalWasActive) {
+    portalWasActive = false;
+    wifiUnavailableSince = millis();
+    lastTry = millis();
   }
 
   bool up = (WiFi.status() == WL_CONNECTED);
   if (up != wasUp) {
     wasUp = up;
     ledIdle();
-    if (up) Timekeeper::startNtp();
+    if (up) {
+      wifiUnavailableSince = 0;
+      Timekeeper::startNtp();
+    }
   }
-  if (!up && millis() - lastTry > 10000) {
+  if (up) return;
+
+  if (Credentials::wifiSsid().length() == 0) {
+    Credentials::startCaptivePortal();
+    return;
+  }
+  if (wifiUnavailableSince == 0) wifiUnavailableSince = millis();
+  if (millis() - wifiUnavailableSince >= WIFI_AP_FALLBACK_MS) {
+    Credentials::startCaptivePortal();
+    return;
+  }
+  if (millis() - lastTry >= 10000) {
     lastTry = millis();
     WiFi.disconnect();
     wifiConnect();
-    if (Credentials::wifiSsid().length() == 0) {
-      Credentials::startCaptivePortal();
-    }
   }
 }
 
@@ -77,8 +97,7 @@ void setup() {
     Credentials::startCaptivePortal();
   } else {
     wifiConnect();
-    for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) delay(250);
-    if (WiFi.status() != WL_CONNECTED) Credentials::startCaptivePortal();
+    wifiUnavailableSince = millis();
   }
   ledIdle();
 }

@@ -59,6 +59,11 @@ inline uint32_t millis() { return g_millis; }
 inline void delay(unsigned ms) { g_millis += ms; }
 inline void yield() {}
 inline bool setCpuFrequencyMhz(uint32_t) { return true; }
+inline int g_digitalReadValue = 0;
+constexpr int INPUT_PULLUP = 2, OUTPUT = 1, LOW = 0, HIGH = 1;
+inline void pinMode(int, int) {}
+inline void digitalWrite(int, int) {}
+inline int digitalRead(int) { return g_digitalReadValue; }
 struct SerialStub {
   void printf(const char* f, ...) { va_list a; va_start(a, f); vprintf(f, a); va_end(a); }
   void println(const char* s) { puts(s); }

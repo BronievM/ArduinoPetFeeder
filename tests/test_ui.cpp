@@ -56,6 +56,13 @@ static const Sent* lastOf(size_t mark, const std::string& cmd, const std::string
     if (g_sent[i].cmd == cmd && F(g_sent[i], "chat_id") == chat) return &g_sent[i];
   return nullptr;
 }
+static const Sent* lastReplyKeyboard(const std::string& chat) {
+  for (int i = (int)g_sent.size() - 1; i >= 0; i--)
+    if (g_sent[i].cmd == "sendMessage" && F(g_sent[i], "chat_id") == chat &&
+        !F(g_sent[i], "reply_markup.keyboard").empty())
+      return &g_sent[i];
+  return nullptr;
+}
 static std::string lastText(const std::string& chat) {
   for (int i = (int)g_sent.size() - 1; i >= 0; i--)
     if ((g_sent[i].cmd == "sendMessage" || g_sent[i].cmd == "editMessageText") && F(g_sent[i], "chat_id") == chat) return F(g_sent[i], "text");
@@ -66,6 +73,10 @@ static bool anyButton(const std::string& chat, const std::string& data) {      /
     if (F(g_sent[i], "chat_id") == chat && has(F(g_sent[i], "reply_markup.inline_keyboard"), "callback_data"))
       return has(F(g_sent[i], "reply_markup.inline_keyboard"), "\"" + data + "\"");
   return false;
+}
+static bool replyButton(const std::string& chat, const std::string& label) {
+  const Sent* kb = lastReplyKeyboard(chat);
+  return kb && has(F(*kb, "reply_markup.keyboard"), label);
 }
 static std::vector<uint8_t> image(size_t n) {
   std::vector<uint8_t> v(n); for (size_t i = 0; i < n; i++) v[i] = (uint8_t)(i * 31 + 7);
@@ -90,6 +101,9 @@ int main() {
   size_t m = g_sent.size();
   msg("111", "/start", "Максим");
   { auto s = lastOf(m, "sendMessage", "111"); CHECK(sentTo(m, "111", "Автогодівниця") == 1); (void)s; }
+  { auto kb = lastReplyKeyboard("111"); CHECK(kb && has(F(*kb, "reply_markup.keyboard"), "Погодувати") &&
+      has(F(*kb, "reply_markup.keyboard"), "Статус") && has(F(*kb, "reply_markup.keyboard"), "Меню") &&
+      !has(F(*kb, "reply_markup.keyboard"), "Бункер") && !has(F(*kb, "reply_markup.keyboard"), "Розклад")); }
   CHECK(has(lastText("111"), "Вітаю! Це автогодівниця") && !cfg.setupDone);
 
   printf("3) прохід майстра: датчики → час → порція → бункер → розклад → миска → фініш\n");
@@ -131,7 +145,7 @@ int main() {
 
   printf("5) калібрування дозатора з вагою → порція в грамах\n");
   hw.reset(); hw.bowl = 0; hw.bowlAfter = 24;
-  msg("111", "⚙️ Меню"); cb("111", "port", PANEL("111"));
+  msg("111", "⚙️ Меню"); msg("111", "🌀 Розмір порції");
   CHECK(has(lastText("111"), "ще невідомо"));
   cb("111", "pg", PANEL("111")); CHECK(has(lastText("111"), "Спершу відкалібруй"));
   cb("111", "pcal", PANEL("111"));
@@ -173,16 +187,32 @@ int main() {
 
   printf("9) світлодіод: усі стани → вимкнений → лише помилки → усі стани\n");
   msg("111", "⚙️ Меню");
-  cb("111", "led", PANEL("111"));
+  CHECK(replyButton("111", "🪣 Бункер") && replyButton("111", "📅 Розклад") &&
+        !anyButton("111", "sh") && !anyButton("111", "ss"));
+  int oldKeyboardId = lastReplyKeyboard("111")->id;
+  size_t navigationStart = g_sent.size();
+  msg("111", "🪣 Бункер");
+  size_t panelIndex = g_sent.size(), oldKeyboardDeleteIndex = g_sent.size();
+  for (size_t i = navigationStart; i < g_sent.size(); i++) {
+    if (g_sent[i].cmd == "sendMessage" && has(F(g_sent[i], "reply_markup.inline_keyboard"), "callback_data"))
+      panelIndex = i;
+    if (g_sent[i].cmd == "deleteMessage" && F(g_sent[i], "message_id") == std::to_string(oldKeyboardId))
+      oldKeyboardDeleteIndex = i;
+  }
+  CHECK(panelIndex < oldKeyboardDeleteIndex && has(lastText("111"), "Бункер"));
+  msg("111", "⬅️ Назад"); CHECK(has(lastText("111"), "Налаштування"));
+  msg("111", "📅 Розклад"); CHECK(has(lastText("111"), "Розклад"));
+  msg("111", "⬅️ Назад"); CHECK(has(lastText("111"), "Налаштування"));
+  msg("111", "💡 Світлодіод");
   CHECK(cfg.ledMode == 0 && g_ledColor == 0 && has(lastText("111"), "вимкнений"));
-  cb("111", "led", PANEL("111"));
+  msg("111", "💡 Світлодіод");
   CHECK(cfg.ledMode == 1 && g_ledColor == 0 && has(lastText("111"), "лише помилки"));    // Wi-Fi є — діод мовчить
-  cb("111", "led", PANEL("111"));
+  msg("111", "💡 Світлодіод");
   CHECK(cfg.ledMode == 2 && g_ledColor == 0x003200);
 
   printf("10) оновлення: заборонити/дозволити, файл у чат\n");
   g_net.reset(); g_pages.clear();
-  cb("111", "fw", PANEL("111"));
+  msg("111", "⬆️ Прошивка");
   CHECK(has(lastText("111"), "дозволено") && has(lastText("111"), "GitHub: owner/repo") && anyButton("111", "fwc") && has(lastText("111"), "Підпис прошивки не налаштовано"));
   cb("111", "fwt", PANEL("111"));
   CHECK(!cfg.otaAllowed && has(lastText("111"), "ЗАБОРОНЕНО") && !anyButton("111", "fwc"));       // GitHub-кнопок немає
@@ -218,7 +248,7 @@ int main() {
   printf("12) автоповідомлення про нову версію: раз на версію, не під час подач\n");
   g_pages["https://api.github.com/repos/owner/repo/releases/latest"] = REL;
   { Preferences pr; pr.begin("ota", false); pr.putString("seen", ""); }
-  cb("111", "fw", PANEL("111"));
+  msg("111", "⬆️ Прошивка");
   g_millis += 200000; m = g_sent.size();                                                          // минув GITHUB_FIRST_CHECK_MS
   cb("111", "fwn", PANEL("111")); CHECK(cfg.otaNotify);                                           // ввімкнули → перевірка в наступному ж циклі
   CHECK(shownTo(m, "111", "Вийшла нова прошивка v9.9.9") == 1);
@@ -227,7 +257,7 @@ int main() {
   cb("111", "fwn", PANEL("111")); CHECK(!cfg.otaNotify);
 
   printf("13) другий користувач: бачить і годує, але не налаштовує, не оновлює\n");
-  msg("111", "⚙️ Меню"); cb("111", "us", PANEL("111")); cb("111", "inv", PANEL("111")); cb("111", "iv2", PANEL("111"));
+  msg("111", "⚙️ Меню"); msg("111", "👥 Користувачі"); msg("111", "➕ Запросити"); cb("111", "iv2", PANEL("111"));
   std::string t = lastText("111"); size_t q = t.find("Код:  "); CHECK(q != std::string::npos);
   std::string code = t.substr(q + std::string("Код:  ").size(), 6);
   msg("222", ("/start " + code).c_str(), "Аня");
@@ -248,7 +278,7 @@ int main() {
 
   printf("14) API та інтеграції: екран, токени, вебхук, права, повідомлення про подачу через API\n");
   g_net.reset(); g_pages.clear();
-  msg("111", "⚙️ Меню"); cb("111", "api", PANEL("111"));
+  msg("111", "⚙️ Меню"); msg("111", "🔌 API та інтеграції");
   CHECK(has(lastText("111"), "API та інтеграції") && has(lastText("111"), "HTTP API: ⏸ вимкнено") && has(lastText("111"), "без шифрування"));
   cb("111", "ap1", PANEL("111"));
   CHECK(ApiCore::enabled() && has(lastText("111"), "http://192.168.1.50:8080/api/v1"));
@@ -286,17 +316,17 @@ int main() {
   printf("15) сертифікати: вимкнено за замовчуванням, вмикається з перевіркою зв'язку, відкат при збої, автовідключення при старті\n");
   CHECK(!cfg.tlsVerify);
   msg("111", "⚙️ Меню");
-  CHECK(anyButton("111", "tls") && has(lastText("111"), "Налаштування"));
-  cb("111", "tls", PANEL("111"));
+  CHECK(replyButton("111", "🔐 Сертифікати") && has(lastText("111"), "Налаштування"));
+  msg("111", "🔐 Сертифікати");
   CHECK(cfg.tlsVerify && has(lastText("111"), "Перевірку сертифікатів увімкнено"));
-  cb("111", "tls", PANEL("111"));
+  msg("111", "🔐 Сертифікати");
   CHECK(!cfg.tlsVerify && has(lastText("111"), "вимкнено"));
   g_tlsFailWhenVerified = true;                                    // з перевіркою зв'язку немає — не лишаємо годівницю «німою»
-  cb("111", "tls", PANEL("111"));
+  msg("111", "🔐 Сертифікати");
   CHECK(!cfg.tlsVerify && has(lastText("111"), "Лишаю вимкненою"));
   g_tlsFailWhenVerified = false;
   Tls::setClockForTest([]() -> time_t { return 1000; });           // годинник не синхронізовано
-  cb("111", "tls", PANEL("111"));
+  msg("111", "🔐 Сертифікати");
   CHECK(!cfg.tlsVerify && has(lastText("111"), "Годинник ще не синхронізовано"));
   Tls::setClockForTest(nullptr);
   m = g_sent.size(); cb("222", "tls", 1); CHECK(sentTo(m, "222", "Недостатньо прав") == 1);

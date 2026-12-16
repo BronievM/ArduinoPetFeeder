@@ -14,6 +14,7 @@ struct Settings {
 
   // вага
   float calFactor        = -420.0f;
+  int32_t scaleOffset    = 0;          // HX711 tare offset
 
   // зручності
   int   ledMode          = 2;         // світлодіод: 0 вимкнено, 1 лише помилки, 2 усі стани

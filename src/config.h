@@ -51,7 +51,7 @@
 #define INVITE_LOCK_MS       (10UL * 60UL * 1000UL)    // на 10 хв
 
 // ============ ПРОШИВКА / ОНОВЛЕННЯ ПО МЕРЕЖІ (OTA) ============
-#define FW_VERSION               "1.0.0"       // підніми номер при кожній новій збірці — він видно в статусі й після оновлення
+#define FW_VERSION               "1.0.3"       // підніми номер при кожній новій збірці — він видно в статусі й після оновлення
 #define OTA_VIA_TELEGRAM         true          // прийом прошивки документом у чаті; якщо бібліотека бота не знає
                                                // поля hasDocument/file_path — постав false
 #define OTA_MIN_IMAGE_BYTES      200000UL      // менше — це точно не прошивка
@@ -68,6 +68,9 @@
 #define GITHUB_ASSET             "firmware.bin"        // ім'я файлу прошивки у релізі
 #define GITHUB_FIRST_CHECK_MS    120000UL              // перша автоперевірка через 2 хв після запуску
 #define GITHUB_CHECK_INTERVAL_MS (24UL * 3600UL * 1000UL)
+
+// ============ WI-FI ============
+#define WIFI_AP_FALLBACK_MS      (5UL * 60UL * 1000UL)
 
 // ============ API ДЛЯ СКРИПТІВ ============
 #define API_PORT                 8080          // порт HTTP API (лише локальна мережа; див. OTA.md/API.md)

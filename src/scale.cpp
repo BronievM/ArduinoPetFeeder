@@ -29,6 +29,7 @@ bool detect() {
   if (present && !initialized) {
     hx.begin(HX_DT, HX_SCK);
     hx.set_scale(cfg.calFactor);
+    hx.set_offset(cfg.scaleOffset);
     initialized = true;
   }
   return present;
@@ -61,6 +62,8 @@ bool tare() {
   if (!enabled()) return false;
   if (!hx.wait_ready_timeout(100)) return false;
   hx.tare();
+  cfg.scaleOffset = hx.get_offset();
+  settingsSave();
   return true;
 }
 

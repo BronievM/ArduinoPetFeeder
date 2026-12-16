@@ -51,6 +51,7 @@ run tls_roots   "$S" "-DROOTS_EXPECTED=1" "" "$HERE/test_tls.cpp" "$S/tls.cpp" "
 run tls_empty   "$E" "-DROOTS_EXPECTED=0" "" "$HERE/test_tls.cpp" "$E/tls.cpp" "$E/settings.cpp"
 run feeder      "$S" "" "" "$HERE/test_feeder.cpp" "$S/feeder.cpp" "$S/dosing.cpp" "$S/led.cpp" "$S/settings.cpp"
 run led         "$S" "" "" "$HERE/test_led.cpp" "$S/led.cpp" "$S/settings.cpp"
+run scale       "$S" "" "" "$HERE/test_scale.cpp" "$S/scale.cpp" "$S/settings.cpp"
 run credentials "$S" "" "" "$HERE/test_credentials.cpp" "$S/credentials.cpp"
 if [ $PYOK -eq 1 ]; then echo "== fetch_roots (python)"; python3 "$HERE/test_fetch_roots.py" | tail -1 || fail=1; python3 "$HERE/test_fetch_roots.py" >/dev/null 2>&1 || fail=1; fi
 rm -rf "$TMP"

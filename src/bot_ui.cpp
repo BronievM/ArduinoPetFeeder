@@ -32,12 +32,10 @@ static UniversalTelegramBot& botRef() {
 // ============================================================================
 //  Як це працює (щоб не було спаму в чаті)
 //
-//  • Внизу лишається постійна клавіатура (MAIN_KB): Погодувати / Статус / Бункер /
-//    Розклад / Меню. Натискання такої кнопки = повідомлення від користувача, тому
-//    бот його видаляє після обробки.
-//  • Екран (статус, бункер, розклад...) — це ОДНЕ повідомлення-«панель» з inline-
-//    кнопками під ним. Кнопки під панеллю (Оновити, Назад, налаштування) не створюють
-//    нових повідомлень, а редагують цю саму панель.
+//  • Нижня reply-клавіатура змінюється разом із меню: навігація й «Назад» живуть у ній,
+//    а не в inline-кнопках повідомлення. Натиснуті тексти бот видаляє після обробки.
+//  • Панель показує стан і дії поточного розділу; inline-кнопки лишаються для дій,
+//    підтверджень і введення значень.
 //  • Нова панель з'являється внизу чату, а стара видаляється → кнопки є тільки
 //    під останньою.
 //  • «✖️ Закрити» видаляє панель. Критичні повідомлення (аварія подачі, нестача
@@ -49,9 +47,8 @@ static UniversalTelegramBot& botRef() {
 //    аварійний ресет, або світло зникало і через це пропущено планову подачу
 //    (див. bootwatch.cpp). Звичайне вмикання після відключення — тихо.
 //  • УВАГА: клієнт Telegram показує нижню клавіатуру, поки існує повідомлення, яке її
-//    принесло. Видалиш його — клавіатура зникне. Тому таке повідомлення («якір»,
-//    kbId) ніколи не видаляється, а нове з'являється лише при запуску або /start,
-//    і тільки після цього старе прибирається.
+//    принесло. При зміні меню спершу надсилається новий «якір» клавіатури, а тоді
+//    видаляється попередній.
 // ============================================================================
 
 enum AwaitState {
@@ -99,6 +96,7 @@ static bool reportKeep = false;   // true = звіт критичний, авт�
 static int  alertId = 0;          // останнє сповіщення про бункер (з кнопками)
 static int  bootNoticeId = 0;     // сповіщення про аварійний ресет / пропущені подачі
 static int  kbId = 0;             // повідомлення, яке «тримає» нижню клавіатуру — НІКОЛИ не видаляти
+static String kbLayout;
 static int  noticeId = 0;         // тимчасова підказка
 static bool noticeOnPanel = false;
 static String cbId;               // id поточного callback-запиту (поки не відповіли)
@@ -133,6 +131,7 @@ struct Session {
   int  alertId = 0;
   int  bootNoticeId = 0;
   int  kbId = 0;
+  String kbLayout;
   int  noticeId = 0;
   bool noticeOnPanel = false;
 };
@@ -149,6 +148,7 @@ static void storeSession() {
   x.pendingConfirm = pendingConfirm;   x.pendingAt = pendingAt;
   x.panelId = panelId;   x.panelLast = panelLast;   x.reportId = reportId;   x.reportKeep = reportKeep;
   x.alertId = alertId;   x.bootNoticeId = bootNoticeId;   x.kbId = kbId;
+  x.kbLayout = kbLayout;
   x.noticeId = noticeId;   x.noticeOnPanel = noticeOnPanel;
 }
 
@@ -158,6 +158,7 @@ static void loadSession(int i) {
   pendingConfirm = x.pendingConfirm;   pendingAt = x.pendingAt;
   panelId = x.panelId;   panelLast = x.panelLast;   reportId = x.reportId;   reportKeep = x.reportKeep;
   alertId = x.alertId;   bootNoticeId = x.bootNoticeId;   kbId = x.kbId;
+  kbLayout = x.kbLayout;
   noticeId = x.noticeId;   noticeOnPanel = x.noticeOnPanel;
 }
 
@@ -176,17 +177,73 @@ static const char* BTN_STATUS = "📟 Статус";
 static const char* BTN_HOPPER = "🪣 Бункер";
 static const char* BTN_SCHED  = "📅 Розклад";
 static const char* BTN_MENU   = "⚙️ Меню";
+static const char* BTN_BACK   = "⬅️ Назад";
+static const char* BTN_HOME   = "🏠 Головне меню";
 
 // Постійна клавіатура внизу (звичайна reply-клавіатура).
 static const char* MAIN_KB =
-  "[[\"🍽 Погодувати\",\"📟 Статус\"],[\"🪣 Бункер\",\"📅 Розклад\"],[\"⚙️ Меню\"]]";
+  "[[\"🍽 Погодувати\",\"📟 Статус\"],[\"⚙️ Меню\"]]";
 
-// Нижня клавіатура залежить від ролі: кнопок, на які немає прав, людина не бачить.
+struct ReplyKb {
+  String rows;
+  void add(const String& a, const String& b = "") {
+    if (rows.length()) rows += ",";
+    rows += "[\"" + a + "\"";
+    if (b.length()) rows += ",\"" + b + "\"";
+    rows += "]";
+  }
+  String str() const { return "[" + rows + "]"; }
+};
+
+// Нижня клавіатура змінюється разом із вкладеним меню.
 static String keyboardFor(Role r) {
-  if (r == ROLE_ADMIN) return String(MAIN_KB);
-  if (r == ROLE_USER)
-    return String("[[\"") + BTN_FEED + "\",\"" + BTN_STATUS + "\"],[\"" + BTN_HOPPER + "\",\"" + BTN_SCHED + "\"]]";
-  return String("[[\"") + BTN_STATUS + "\",\"" + BTN_HOPPER + "\"],[\"" + BTN_SCHED + "\"]]";
+  if (r != ROLE_ADMIN) {
+    if (r == ROLE_USER)
+      return String("[[\"") + BTN_FEED + "\",\"" + BTN_STATUS + "\"],[\"" + BTN_HOPPER + "\",\"" + BTN_SCHED + "\"]]";
+    return String("[[\"") + BTN_STATUS + "\",\"" + BTN_HOPPER + "\"],[\"" + BTN_SCHED + "\"]]";
+  }
+
+  ReplyKb k;
+  switch (currentScreen) {
+    case SCREEN_SETTINGS:
+      k.add(BTN_HOPPER, BTN_SCHED);
+      k.add("🌀 Розмір порції", "🔌 Датчики");
+      if (can(PERM_USERS)) k.add("👥 Користувачі", "⬆️ Прошивка");
+      k.add("💡 Світлодіод", "🧭 Майстер");
+      if (can(PERM_API)) k.add("🔌 API та інтеграції", "🔐 Сертифікати");
+      k.add(BTN_HOME);
+      return k.str();
+    case SCREEN_MODULES:
+      k.add("🕒 RTC", "⚖️ Вага");
+      k.add("📏 Сонар", "🔍 Знайти модулі");
+      k.add(BTN_BACK);
+      return k.str();
+    case SCREEN_HOPPER:
+      k.add("📏 Сонар");
+      k.add(BTN_BACK);
+      return k.str();
+    case SCREEN_SCHEDULE:
+      k.add("🕒 Час / RTC");
+      k.add(BTN_BACK);
+      return k.str();
+    case SCREEN_USERS:
+      for (int i = 1; i < Users::MAX; i++)
+        if (Users::at(i).used) k.add("👤 Користувач " + String(i));
+      k.add("➕ Запросити", BTN_BACK);
+      return k.str();
+    case SCREEN_USER:
+    case SCREEN_INVITE:
+    case SCREEN_RTC:
+    case SCREEN_SCALE:
+    case SCREEN_SONAR:
+    case SCREEN_PORTION:
+    case SCREEN_FIRMWARE:
+    case SCREEN_API:
+      k.add(BTN_BACK);
+      return k.str();
+    default:
+      return String(MAIN_KB);
+  }
 }
 
 // ============================================================================
@@ -249,12 +306,11 @@ static int sendMsg(const String& chat, const String& text, const String& ikb = "
 }
 
 // Повідомлення + постійна клавіатура внизу (для /start і запуску).
-static int sendReplyKb(const String& chat, const String& text) {
+static int sendReplyKb(const String& chat, const String& text, const String& kbJson) {
   DynamicJsonDocument d(JSON_DOC);
   d["chat_id"] = chat;
   d["text"] = text;
   JsonObject rm = d.createNestedObject("reply_markup");
-  String kbJson = keyboardFor(Users::at(curUser).role);
   rm["keyboard"] = serialized(kbJson);
   rm["resize_keyboard"] = true;
   rm["is_persistent"] = true;
@@ -347,22 +403,55 @@ static void notice(const String& chat, const String& text) {
 // Повідомлення з постійною клавіатурою. Не є підказкою і не видаляється автоматично.
 // Id зберігається в пам'яті пристрою, щоб після перезавантаження прибрати попередній
 // якір (але лише ПІСЛЯ того, як новий успішно надіслано, — клавіатура не блимає).
-static void anchorKeyboard(const String& chat, const String& text) {
-  int id = sendReplyKb(chat, text);
+static String keyboardTitle() {
+  switch (currentScreen) {
+    case SCREEN_SETTINGS: return "⚙️ Налаштування";
+    case SCREEN_MODULES: return "🔌 Датчики";
+    case SCREEN_HOPPER: return "🪣 Бункер";
+    case SCREEN_SCHEDULE: return "📅 Розклад";
+    case SCREEN_USERS: return "👥 Користувачі";
+    case SCREEN_USER: return "👤 Користувач";
+    case SCREEN_INVITE: return "➕ Запрошення";
+    case SCREEN_RTC: return "🕒 RTC";
+    case SCREEN_SCALE: return "⚖️ Вага";
+    case SCREEN_SONAR: return "📏 Сонар";
+    case SCREEN_PORTION: return "🌀 Розмір порції";
+    case SCREEN_FIRMWARE: return "⬆️ Прошивка";
+    case SCREEN_API: return "🔌 API та інтеграції";
+    default: return "⌨️ Головне меню";
+  }
+}
+
+static void anchorKeyboard(const String& chat, const String& text, bool force = false, int* replacedId = nullptr) {
+  if (replacedId) *replacedId = 0;
+  String layout = keyboardFor(Users::at(curUser).role);
+  if (!force && kbLayout == layout) return;
+
+  int id = sendReplyKb(chat, text, layout);
   if (id <= 0) return;
 
   int old = kbId;
   if (old <= 0) old = Users::at(curUser).kbId;
   Users::setKbId(curUser, id);
-  if (old > 0 && old != id) delMsg(chat, old);
+  if (old > 0 && old != id) {
+    if (replacedId) *replacedId = old;
+    else delMsg(chat, old);
+  }
   kbId = id;
+  kbLayout = layout;
 }
 
 // ---- панель ----
 // Редагує панель на місці, якщо вона внизу; інакше прибирає стару і шле нову.
 static void showPanel(const String& chat, const String& text, const String& ikb) {
+  int replacedKeyboard = 0;
+  if (kbId <= 0 || kbLayout != keyboardFor(Users::at(curUser).role))
+    anchorKeyboard(chat, keyboardTitle(), false, &replacedKeyboard);
   if (panelId > 0 && panelLast) {
-    if (editMsg(chat, panelId, text, ikb)) return;
+    if (editMsg(chat, panelId, text, ikb)) {
+      if (replacedKeyboard > 0) delMsg(chat, replacedKeyboard);
+      return;
+    }
     panelId = 0;                 // редагування не вдалось (видалено вручну) — шлемо нову
   } else if (panelId > 0) {
     delMsg(chat, panelId);       // стара панель лишилась вище в чаті
@@ -373,6 +462,7 @@ static void showPanel(const String& chat, const String& text, const String& ikb)
     panelId = id;
     panelLast = true;
   }
+  if (replacedKeyboard > 0) delMsg(chat, replacedKeyboard);
 }
 
 static void closePanel(const String& chat) {
@@ -386,6 +476,9 @@ static void closePanel(const String& chat) {
   backScreen = SCREEN_NONE;
   awaitState = AWAIT_NONE;
   pendingConfirm = "";
+  int replacedKeyboard = 0;
+  anchorKeyboard(chat, keyboardTitle(), false, &replacedKeyboard);
+  if (replacedKeyboard > 0) delMsg(chat, replacedKeyboard);
 }
 
 // ============================================================================
@@ -509,12 +602,6 @@ static String stateLabel(ModState s) {
   return "⏸ вимкнено";
 }
 
-static String stateIcon(ModState s) {
-  if (s == MOD_OK) return "✅";
-  if (s == MOD_ABSENT) return "⚠️";
-  return "⏸";
-}
-
 static String uptimeLine() {
   unsigned long sec = millis() / 1000;
   unsigned d = sec / 86400, h = (sec / 3600) % 24, m = (sec / 60) % 60;
@@ -617,20 +704,8 @@ static bool feedCritical(const FeedResult& r) {
 
 static void showSettingsMenu(const String& chat, const String& note) {
   currentScreen = SCREEN_SETTINGS;
-  String text = "⚙️ Налаштування\n"
-                "🌀 Розмір порції — скільки корму за одну подачу (у грамах або обертах шнека), калібрування дозатора.\n"
-                "🔌 Датчики — час (RTC), вага, сонар: стан, підключення, калібрування.";
-  if (can(PERM_USERS)) text += "\n👥 Користувачі — хто ще керує годівницею і з якими правами.\n⬆️ Прошивка — оновлення по мережі без кабелю.";
-  static const char* LED_NAMES[3] = {"вимкнений", "лише помилки", "усі стани"};
-  int lm = Controller::ledMode();
-  text += "\n💡 Світлодіод — вимкнений не споживає й не гріє. 🧭 Майстер — пройти початкове налаштування знову.";
-  Kb k;
-  k.add(ib("🌀 Розмір порції", "port"), ib("🔌 Датчики", "mod"));
-  if (can(PERM_USERS)) k.add(ib("👥 Користувачі", "us"), ib("⬆️ Прошивка", "fw"));
-  k.add(ib(String("💡 Світлодіод: ") + LED_NAMES[lm < 0 || lm > 2 ? 2 : lm], "led"), ib("🧭 Майстер", "wz"));
-  if (can(PERM_API)) k.add(ib("🔌 API та інтеграції", "api"), ib(Tls::verifyEnabled() ? "🔐 Сертифікати: так" : "🔓 Сертифікати: ні", "tls"));
-  k.add(ib("✖️ Закрити", "x"));
-  showPanel(chat, withNote(note, text), k.str());
+  String text = "⚙️ Налаштування\nОберіть потрібний розділ:";
+  showPanel(chat, withNote(note, text), "");
 }
 
 static void showModulesMenu(const String& chat, const String& note) {
@@ -649,10 +724,7 @@ static void showModulesMenu(const String& chat, const String& note) {
     text += "\n⚠️ Перевір підключення модулів, позначених ⚠️.";
 
   Kb k;
-  k.add(ib("🕒 RTC " + stateIcon(rs), "o_rtc"), ib("⚖️ Вага " + stateIcon(ws), "o_scale"));
-  k.add(ib("📏 Сонар " + stateIcon(ss), "o_sonar"));
-  k.add(ib("🔍 Знайти модулі", "find"), ib("🧹 Скинути все", "reset"));
-  k.add(ib("⬅️ Назад", "b"));
+  k.add(ib("🧹 Скинути все", "reset"));
   showPanel(chat, withNote(note, text), k.str());
 }
 
@@ -679,7 +751,7 @@ static void showRtcMenu(const String& chat, const String& note) {
         ib("🔍 Знайти RTC", "f_rtc"));
   k.add(ib("🌐 Синхр. з інтернетом", "ntp"));
   if (modActive(M_RTC)) k.add(ib("✍️ Задати вручну", "rtcset"));
-  k.add(ib("⬅️ Назад", "b"), ib("🔄 Оновити", "r"));
+  k.add(ib("🔄 Оновити", "r"));
   showPanel(chat, withNote(note, text), k.str());
 }
 
@@ -709,7 +781,7 @@ static void showScaleMenu(const String& chat, const String& note) {
   k.add(ib(Controller::moduleUserEnabled(M_SCALE) ? "⏸ Вимкнути вагу" : "▶️ Увімкнути вагу", "e_scale"),
         ib("🔍 Знайти вагу", "f_scale"));
   if (ws == MOD_OK) k.add(ib("⚖️ Тарувати", "tare"), ib("🎚 Калібрувати", "cal"));
-  k.add(ib("⬅️ Назад", "b"), ib("🔄 Оновити", "r"));
+  k.add(ib("🔄 Оновити", "r"));
   showPanel(chat, withNote(note, text), k.str());
 }
 
@@ -738,8 +810,7 @@ static void showScheduleMenu(const String& chat, const String& note) {
     text += (can(PERM_SETTINGS) ? "\n⚠️ Час не синхронізовано — розклад не спрацює. Відкрий «🕒 Час / RTC» і синхронізуй."
                                 : "\n⚠️ Час не синхронізовано — розклад не спрацює. Скажи адміну.");
 
-  if (can(PERM_SETTINGS)) k.add(ib("➕ Додати час", "add"), ib("🕒 Час / RTC", "o_rtc_s"));
-  k.add(ib("✖️ Закрити", "x"));
+  if (can(PERM_SETTINGS)) k.add(ib("➕ Додати час", "add"));
 
   showPanel(chat, withNote(note, text), k.str());
 }
@@ -790,14 +861,12 @@ static void showHopperMenu(const String& chat, const String& note) {
           " · сповіщення при ≤ " + String(cfg.lowAlertPct) + "%";
 
   Kb k;
-  if (can(PERM_REFILL) && can(PERM_SETTINGS)) k.add(ib("✅ Бункер заповнено", "refill"), ib("📏 Сонар", "o_sonar_h"));
-  else if (can(PERM_REFILL)) k.add(ib("✅ Бункер заповнено", "refill"));
+  if (can(PERM_REFILL)) k.add(ib("✅ Бункер заповнено", "refill"));
   if (can(PERM_SETTINGS)) {
     k.add(ib("📦 Ємність", "cap"), ib("⚖️ Грам/порція", "gpp"));
     k.add(ib("🔔 Поріг %", "low"), ib("🔄 Оновити", "r"));
-    k.add(ib("✖️ Закрити", "x"));
   } else {
-    k.add(ib("🔄 Оновити", "r"), ib("✖️ Закрити", "x"));
+    k.add(ib("🔄 Оновити", "r"));
   }
   showPanel(chat, withNote(note, text), k.str());
 }
@@ -833,7 +902,7 @@ static void showSonarMenu(const String& chat, const String& note) {
   k.add(ib(Controller::moduleUserEnabled(M_SONAR) ? "⏸ Вимкнути сонар" : "▶️ Увімкнути сонар", "e_sonar"),
         ib("🔍 Знайти сонар", "f_sonar"));
   if (ss == MOD_OK) k.add(ib("📗 Зараз ПОВНИЙ", "sonfull"), ib("📕 Зараз ПОРОЖНІЙ", "sonempty"));
-  k.add(ib("⬅️ Назад", "b"), ib("🔄 Оновити", "r"));
+  k.add(ib("🔄 Оновити", "r"));
   showPanel(chat, withNote(note, text), k.str());
 }
 
@@ -868,8 +937,9 @@ static void showFirmwareMenu(const String& chat, const String& note) {
   }
   if (Controller::otaPendingConfirmation())
     text += "\n🧪 Нова прошивка ще на випробуванні: якщо вона аварійно перезавантажуватиметься, я сама поверну попередню.\n";
-  text += "\nЯк оновити: або «🔍 Перевірити GitHub», або надішли сюди файл firmware.bin як документ (скріпка → Файл). "
-          "Я попрошу підтвердження, завантажу, перевірю й перезавантажусь.";
+  String uploadName = Controller::otaSignatureRequired() ? "підписаний firmware.signed.bin" : "firmware.bin";
+  text += "\nЯк оновити: або «🔍 Перевірити GitHub», або надішли сюди файл " + uploadName +
+          " як документ (скріпка → Файл). Я попрошу підтвердження, завантажу, перевірю й перезавантажусь.";
 
   Kb k;
   if (allowed && gh && Controller::otaAvailable()) {
@@ -878,7 +948,6 @@ static void showFirmwareMenu(const String& chat, const String& note) {
   }
   k.add(ib(allowed ? "🔒 Заборонити оновлення" : "🔓 Дозволити оновлення", "fwt"));
   if (Controller::otaCanRollback()) k.add(ib("↩️ Відкотити на попередню", "orb"));
-  k.add(ib("⬅️ Назад", "b"));
   showPanel(chat, withNote(note, text), k.str());
 }
 
@@ -1039,7 +1108,6 @@ static void showApiMenu(const String& chat, const String& note) {
   k.add(ib("📡 URL вебхука", "ap3"), ib(hookOn ? "📡 Вебхук: вимкнути" : "📡 Вебхук: увімкнути", "ap4"));
   k.add(ib("⏱ Телеметрія", "ap5"), ib("🧪 Тест вебхука", "ap6"));
   k.add(ib("🔄 Нові токени", "ap7"));
-  k.add(ib("⬅️ Назад", "b"));
   showPanel(chat, withNote(note, text), k.str());
 }
 
@@ -1065,7 +1133,6 @@ static void showPortionMenu(const String& chat, const String& note) {
   Kb k;
   k.add(ib("⚖️ Задати в грамах", "pg"), ib("🌀 Задати в обертах", "pr"));
   k.add(ib("🧪 Калібрувати дозатор", "pcal"), ib("🥣 Ліміт у мисці", "bl"));
-  k.add(ib("⬅️ Назад", "b"));
   showPanel(chat, withNote(note, text), k.str());
 }
 
@@ -1075,20 +1142,13 @@ static const char* notifIcon(bool n) { return n ? "🔔" : "🔕"; }
 static void showUsersMenu(const String& chat, const String& note) {
   currentScreen = SCREEN_USERS;
   String text = "👥 Користувачі\n";
-  Kb k;
-  String pending;
 
   for (int i = 0; i < Users::MAX; i++) {
     const UserRec& u = Users::at(i);
     if (!u.used) continue;
     text += String(Users::roleIcon(u.role)) + " " + Users::displayName(i) + " — " + Users::roleName(u.role) +
             " " + notifIcon(u.notify) + (i == 0 ? " (ви)" : "") + "\n";
-    if (i == 0) continue;
-    String b = ib(String(Users::roleIcon(u.role)) + " " + Users::displayName(i), "ui" + String(i));
-    if (pending.length()) { k.add(pending, b); pending = ""; }
-    else pending = b;
   }
-  if (pending.length()) k.add(pending);
 
   if (Users::count() == 1) text += "\nПоки що лише ви. Натисни «➕ Запросити», щоб додати людину.\n";
 
@@ -1100,8 +1160,7 @@ static void showUsersMenu(const String& chat, const String& note) {
     text += "\n\n🎟 Є активне запрошення (" + String(Users::roleIcon(Users::inviteRole())) + " " +
             Users::roleName(Users::inviteRole()) + "), ще " + fmtDuration(Users::inviteSecondsLeft()) + ".";
 
-  k.add(ib("➕ Запросити", "inv"), ib("⬅️ Назад", "b"));
-  showPanel(chat, withNote(note, text), k.str());
+  showPanel(chat, withNote(note, text), "");
 }
 
 static void showUserMenu(const String& chat, const String& note) {
@@ -1121,7 +1180,7 @@ static void showUserMenu(const String& chat, const String& note) {
   Kb k;
   k.add(ib("🔄 Роль → " + String(Users::roleIcon(next)) + " " + Users::roleName(next), "ur" + String(selUser)),
         ib(u.notify ? "🔕 Вимкнути сповіщення" : "🔔 Увімкнути сповіщення", "un" + String(selUser)));
-  k.add(ib("🗑 Видалити", "ud" + String(selUser)), ib("⬅️ Назад", "b"));
+  k.add(ib("🗑 Видалити", "ud" + String(selUser)));
   showPanel(chat, withNote(note, text), k.str());
 }
 
@@ -1146,7 +1205,6 @@ static void showInviteMenu(const String& chat, const String& note) {
     k.add(ib("🍽 Користувач", "iv2"), ib("👀 Спостерігач", "iv1"));
     k.add(ib("👑 Адмін", "iv3"));
   }
-  k.add(ib("⬅️ Назад", "b"));
   showPanel(chat, withNote(note, text), k.str());
 }
 
@@ -1625,6 +1683,48 @@ static void resetInput() {
   pendingConfirm = "";
 }
 
+static void handleCallback(const String& chat, const String& data, int msgId, const String& queryId);
+
+static String replyKeyboardAction(const String& text) {
+  if (text == BTN_BACK) return "b";
+
+  switch (currentScreen) {
+    case SCREEN_SETTINGS:
+      if (text == BTN_HOPPER) return "sh";
+      if (text == BTN_SCHED) return "ss";
+      if (text == "🌀 Розмір порції") return "port";
+      if (text == "🔌 Датчики") return "mod";
+      if (text == "👥 Користувачі") return "us";
+      if (text == "⬆️ Прошивка") return "fw";
+      if (text == "💡 Світлодіод") return "led";
+      if (text == "🧭 Майстер") return "wz";
+      if (text == "🔌 API та інтеграції") return "api";
+      if (text == "🔐 Сертифікати") return "tls";
+      break;
+    case SCREEN_MODULES:
+      if (text == "🕒 RTC") return "o_rtc";
+      if (text == "⚖️ Вага") return "o_scale";
+      if (text == "📏 Сонар") return "o_sonar";
+      if (text == "🔍 Знайти модулі") return "find";
+      break;
+    case SCREEN_HOPPER:
+      if (text == "📏 Сонар") return "o_sonar_h";
+      break;
+    case SCREEN_SCHEDULE:
+      if (text == "🕒 Час / RTC") return "o_rtc_s";
+      break;
+    case SCREEN_USERS:
+      if (text == "➕ Запросити") return "inv";
+      for (int i = 1; i < Users::MAX; i++)
+        if (Users::at(i).used && text == "👤 Користувач " + String(i))
+          return "ui" + String(i);
+      break;
+    default:
+      break;
+  }
+  return "";
+}
+
 static void processText(const String& chat, String text) {
   text.trim();
 
@@ -1637,8 +1737,13 @@ static void processText(const String& chat, String text) {
 
   if (text == "/start") {
     resetInput();
+    currentScreen = SCREEN_NONE;
+    backScreen = SCREEN_NONE;
+    int replacedKeyboard = 0;
     anchorKeyboard(chat, "🐱 Автогодівниця. Кнопки внизу — для швидких дій.\nТвоя роль: " +
-                         String(Users::roleIcon(Users::at(curUser).role)) + " " + Users::roleName(Users::at(curUser).role));
+                         String(Users::roleIcon(Users::at(curUser).role)) + " " + Users::roleName(Users::at(curUser).role),
+                   true, &replacedKeyboard);
+    if (replacedKeyboard > 0) delMsg(chat, replacedKeyboard);
     // перший запуск: пропонуємо майстер (не набридаємо, якщо розклад уже налаштовано раніше)
     if (curUser == 0 && !Controller::setupDone()) {
       if (Schedule::enabledCount() > 0) Controller::markSetupDone(true);
@@ -1667,17 +1772,31 @@ static void processText(const String& chat, String text) {
   }
   if (text == BTN_HOPPER || text == "/hopper") {
     resetInput();
-    openScreen(chat, SCREEN_HOPPER);
+    openScreen(chat, SCREEN_HOPPER,
+               text == BTN_HOPPER && currentScreen == SCREEN_SETTINGS ? SCREEN_SETTINGS : SCREEN_NONE);
     return;
   }
   if (text == BTN_SCHED || text == "/schedule") {
     resetInput();
-    openScreen(chat, SCREEN_SCHEDULE);
+    openScreen(chat, SCREEN_SCHEDULE,
+               text == BTN_SCHED && currentScreen == SCREEN_SETTINGS ? SCREEN_SETTINGS : SCREEN_NONE);
     return;
   }
   if (text == BTN_MENU || text == "/menu") {
     resetInput();
     openScreen(chat, SCREEN_SETTINGS);
+    return;
+  }
+  if (text == BTN_HOME) {
+    resetInput();
+    closePanel(chat);
+    return;
+  }
+
+  String action = replyKeyboardAction(text);
+  if (action.length()) {
+    resetInput();
+    handleCallback(chat, action, panelId, "");
     return;
   }
 
@@ -1724,8 +1843,10 @@ static void onRoleChanged(int idx) {
   currentScreen = SCREEN_NONE;
   backScreen = SCREEN_NONE;
   const UserRec& u = Users::at(idx);
+  int replacedKeyboard = 0;
   anchorKeyboard(c, "🔑 Твій доступ змінено: " + String(Users::roleIcon(u.role)) + " " + Users::roleName(u.role) +
-                    ".\nКнопки внизу оновлено.");
+                    ".\nКнопки внизу оновлено.", true, &replacedKeyboard);
+  if (replacedKeyboard > 0) delMsg(c, replacedKeyboard);
   if (saved >= 0) activate(saved);
 }
 
@@ -1780,6 +1901,10 @@ static void handleCallback(const String& chat, const String& data, int msgId, co
     showCurrentScreen(chat);
   } else if (data == "h") {
     openScreen(chat, SCREEN_HOPPER);
+  } else if (data == "sh") {
+    openScreen(chat, SCREEN_HOPPER, SCREEN_SETTINGS);
+  } else if (data == "ss") {
+    openScreen(chat, SCREEN_SCHEDULE, SCREEN_SETTINGS);
   } else if (data == "mod") {
     openScreen(chat, SCREEN_MODULES);
   } else if (data == "can") {
@@ -2135,7 +2260,9 @@ static void handleDocument(const String& chat, const String& name, String url, l
     return;
   }
   if (!(name.endsWith(".bin") || name.endsWith(".BIN"))) {
-    notice(chat, "📎 Це не файл прошивки. Надішли firmware.bin (файл із розширенням .bin), зібраний для цього пристрою.");
+    notice(chat, Controller::otaSignatureRequired()
+      ? "📎 Це не файл прошивки. Надішли підписаний файл .bin, наприклад firmware.signed.bin."
+      : "📎 Це не файл прошивки. Надішли firmware.bin (файл із розширенням .bin), зібраний для цього пристрою.");
     return;
   }
   if (!url.startsWith("http")) url = String("https://api.telegram.org/file/bot") + Credentials::botToken() + "/" + url;
@@ -2209,8 +2336,10 @@ static void handleStranger(const String& chat, const String& text, const String&
       activate(idx);
       const UserRec& u = Users::at(idx);
       String role = String(Users::roleIcon(u.role)) + " " + Users::roleName(u.role);
+      int replacedKeyboard = 0;
       anchorKeyboard(chat, "👋 Вітаю, " + Users::displayName(idx) + "!\nТвоя роль: " + role +
-                           ".\nКнопки внизу — для швидких дій.");
+                           ".\nКнопки внизу — для швидких дій.", false, &replacedKeyboard);
+      if (replacedKeyboard > 0) delMsg(chat, replacedKeyboard);
       tellAdmin("👤 " + Users::displayName(idx) + " приєднався(лась) як " + role + ".");
       break;
     }
