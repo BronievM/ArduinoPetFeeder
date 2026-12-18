@@ -138,6 +138,16 @@ int main() {
   cb("111", "wp", PANEL("111")); CHECK(has(lastText("111"), "Вітаю! Це автогодівниця"));  // назад з 0 не виходить за межі
   cb("111", "wq", PANEL("111")); CHECK(has(lastText("111"), "Майстер закрито"));
 
+  printf("3a) короткий статус: основне без технічних подробиць\n");
+  msg("111", "📟 Статус");
+  {
+    std::string status = lastText("111");
+    CHECK(has(status, "Статус годівниці") && has(status, "Сьогодні подач") &&
+          has(status, "Бункер") && has(status, "Порція"));
+    CHECK(!has(status, "Модулі:") && !has(status, "Прошивка:") &&
+          !has(status, "Працює:") && !has(status, "Wi-Fi:") && !has(status, "Залишилось"));
+  }
+
   printf("4) уже налаштована годівниця: /start не пропонує майстер\n");
   cfg.setupDone = false; m = g_sent.size();
   msg("111", "/start");
@@ -203,12 +213,21 @@ int main() {
   msg("111", "⬅️ Назад"); CHECK(has(lastText("111"), "Налаштування"));
   msg("111", "📅 Розклад"); CHECK(has(lastText("111"), "Розклад"));
   msg("111", "⬅️ Назад"); CHECK(has(lastText("111"), "Налаштування"));
-  msg("111", "💡 Світлодіод");
-  CHECK(cfg.ledMode == 0 && g_ledColor == 0 && has(lastText("111"), "вимкнений"));
-  msg("111", "💡 Світлодіод");
-  CHECK(cfg.ledMode == 1 && g_ledColor == 0 && has(lastText("111"), "лише помилки"));    // Wi-Fi є — діод мовчить
-  msg("111", "💡 Світлодіод");
-  CHECK(cfg.ledMode == 2 && g_ledColor == 0x003200);
+  msg("111", "🔌 Датчики");
+  CHECK(replyButton("111", "🔴 Сонар"));
+  msg("111", "🔴 Сонар"); CHECK(has(lastText("111"), "Сонар (HC-SR04)"));
+  msg("111", "⬅️ Назад"); CHECK(has(lastText("111"), "Датчики і модулі"));
+  msg("111", "⬅️ Назад"); CHECK(has(lastText("111"), "Налаштування"));
+  CHECK(replyButton("111", "💡 Світлодіод: усі стани"));
+  msg("111", "💡 Світлодіод: усі стани");
+  CHECK(cfg.ledMode == 0 && g_ledColor == 0 && has(lastText("111"), "вимкнений") &&
+        replyButton("111", "⚫ Світлодіод: вимкнено"));
+  msg("111", "⚫ Світлодіод: вимкнено");
+  CHECK(cfg.ledMode == 1 && g_ledColor == 0 && has(lastText("111"), "лише помилки") &&
+        replyButton("111", "🔴 Світлодіод: лише помилки"));    // Wi-Fi є — діод мовчить
+  msg("111", "🔴 Світлодіод: лише помилки");
+  CHECK(cfg.ledMode == 2 && g_ledColor == 0x003200 &&
+        replyButton("111", "💡 Світлодіод: усі стани"));
 
   printf("10) оновлення: заборонити/дозволити, файл у чат\n");
   g_net.reset(); g_pages.clear();
@@ -316,17 +335,20 @@ int main() {
   printf("15) сертифікати: вимкнено за замовчуванням, вмикається з перевіркою зв'язку, відкат при збої, автовідключення при старті\n");
   CHECK(!cfg.tlsVerify);
   msg("111", "⚙️ Меню");
-  CHECK(replyButton("111", "🔐 Сертифікати") && has(lastText("111"), "Налаштування"));
-  msg("111", "🔐 Сертифікати");
-  CHECK(cfg.tlsVerify && has(lastText("111"), "Перевірку сертифікатів увімкнено"));
-  msg("111", "🔐 Сертифікати");
-  CHECK(!cfg.tlsVerify && has(lastText("111"), "вимкнено"));
+  CHECK(replyButton("111", "🔓 TLS: перевірка вимкнена") && has(lastText("111"), "Налаштування"));
+  msg("111", "🔓 TLS: перевірка вимкнена");
+  CHECK(cfg.tlsVerify && has(lastText("111"), "Перевірку сертифікатів увімкнено") &&
+        replyButton("111", "🔐 TLS: перевірка увімкнена"));
+  msg("111", "🔐 TLS: перевірка увімкнена");
+  CHECK(!cfg.tlsVerify && has(lastText("111"), "вимкнено") &&
+        replyButton("111", "🔓 TLS: перевірка вимкнена"));
   g_tlsFailWhenVerified = true;                                    // з перевіркою зв'язку немає — не лишаємо годівницю «німою»
-  msg("111", "🔐 Сертифікати");
-  CHECK(!cfg.tlsVerify && has(lastText("111"), "Лишаю вимкненою"));
+  msg("111", "🔓 TLS: перевірка вимкнена");
+  CHECK(!cfg.tlsVerify && has(lastText("111"), "Лишаю вимкненою") &&
+        replyButton("111", "🔓 TLS: перевірка вимкнена"));
   g_tlsFailWhenVerified = false;
   Tls::setClockForTest([]() -> time_t { return 1000; });           // годинник не синхронізовано
-  msg("111", "🔐 Сертифікати");
+  msg("111", "🔓 TLS: перевірка вимкнена");
   CHECK(!cfg.tlsVerify && has(lastText("111"), "Годинник ще не синхронізовано"));
   Tls::setClockForTest(nullptr);
   m = g_sent.size(); cb("222", "tls", 1); CHECK(sentTo(m, "222", "Недостатньо прав") == 1);

@@ -17,6 +17,7 @@ namespace Scale {
   bool read(float& g, uint8_t) { if (!enabled()) return false; g = hw.fed ? hw.bowlAfter : hw.bowl; return true; }
   bool tare() { return enabled(); }
   bool calibrate(float) { return enabled(); }
+  bool calibrated() { return true; }
 }
 namespace Sonar {
   void begin() {}

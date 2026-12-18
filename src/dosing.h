@@ -13,6 +13,7 @@ enum DoseResult { DOSE_OK, DOSE_NEEDS_CAL, DOSE_OUT_OF_RANGE };
 namespace Dosing {
   constexpr float MIN_REV = 0.1f;
   constexpr float MAX_REV = 50.0f;
+  constexpr float MAX_PORTION_G = 300.0f;
 
   float gramsPerPortion();          // 0 = невідомо
   float minGrams();                 // межі дозатора в грамах (0 = невідомо)

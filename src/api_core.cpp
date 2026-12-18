@@ -138,6 +138,11 @@ static ApiResponse doFeed(bool force) {
     return reply(429, "{\"error\":\"cooldown\",\"retry_after_s\":" + String(left) + "}");
 
   FeedResult r = Controller::feed(true, force, "api");
+  if (r.scaleBlocked)
+    return reply(409, "{\"error\":\"scale_not_calibrated\",\"hint\":\"спочатку відкалібруй вагу в меню годівниці\"}");
+  if (r.bowlRemoved)
+    return reply(409, "{\"error\":\"bowl_removed\",\"bowl_g\":" + jnum(r.bowlG) +
+                      ",\"hint\":\"поверни основну миску на вагу й повтори подачу\"}");
   if (r.skipped)
     return reply(409, "{\"error\":\"bowl_not_empty\",\"bowl_g\":" + jnum(r.bowlG) + ",\"limit_g\":" + jnum(Controller::bowlSkipGrams()) +
                       ",\"hint\":\"повтори з ?force=1, щоб годувати попри корм у мисці\"}");

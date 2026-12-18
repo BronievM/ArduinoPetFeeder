@@ -13,6 +13,7 @@ namespace Scale {
   // true, якщо вдалось виміряти
   bool read(float& grams, uint8_t samples = 5);
   bool tare();
+  bool calibrated();
   // викликати після tare() з відомим вантажем на вазі
   bool calibrate(float knownGrams);
 }

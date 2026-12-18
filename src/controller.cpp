@@ -20,6 +20,8 @@ FeedResult feed(bool manual, bool force, const String& actor) {
   String f = String("\"source\":\"") + (manual ? "manual" : "schedule") + "\",\"actor\":\"" + Events::esc(actor) +
              "\",\"ok\":" + ((r.motorOk && !r.skipped) ? "true" : "false") + ",\"skipped\":" + (r.skipped ? "true" : "false") +
              ",\"portion_rev\":" + String(cfg.portionRev, 2);
+  if (r.scaleBlocked) f += ",\"scale_blocked\":true";
+  if (r.bowlRemoved) f += ",\"bowl_removed\":true";
   if (r.weightKnown) f += ",\"bowl_g\":" + String(r.bowlG, 1) + ",\"delta_g\":" + String(r.deltaG, 1);
   if (r.suspectJam) f += ",\"suspect_jam\":true";
   Events::push("feed", f);
@@ -33,6 +35,7 @@ const char* lastFeedTime()                 { return Feeder::lastFeedTime(); }
 bool readScale(float& grams, uint8_t samples) { return Scale::read(grams, samples); }
 bool tare()                                   { return Scale::tare(); }
 bool calibrateScale(float knownGrams)         { return Scale::calibrate(knownGrams); }
+bool scaleCalibrated()                        { return Scale::calibrated(); }
 
 // ---- бункер і сонар ----
 HopperInfo  hopper()                       { return Feeder::hopper(); }

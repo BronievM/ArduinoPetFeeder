@@ -13,6 +13,8 @@ namespace Feeder {
 
 static uint32_t lastFeedMs = 0;
 static bool     haveFed = false;
+static bool     haveLastBowlWeight = false;
+static float    lastBowlWeightG = 0;
 
 static int  feedsDay = -1;
 static int  feedsCount = 0;
@@ -80,14 +82,46 @@ FeedResult feed(bool manual, bool force) {
   // Вага в мисці ДО подачі
   float before = 0;
   bool haveBefore = readWeight(before);
+  if (haveBefore) {
+    haveLastBowlWeight = true;
+    lastBowlWeightG = before;
+  }
 
-  // Корм у мисці ще не з'їдено — не годуємо (якщо ввімкнено ліміт і вагу вдалось зчитати;
-  // якщо ваги немає — годуємо: краще зайва порція, ніж голодна тварина).
-  if (!force && cfg.bowlSkipG > 0 && haveBefore && before >= cfg.bowlSkipG) {
+  // Захист від подачі при небезпечному стані ваги. Увімкнений датчик, який
+  // не калібрований, або миска зі знятого/перевернутого тензодатчика не дозволяють мотору крутитись.
+  if (Scale::enabled() && !Scale::calibrated()) {
     r.skipped = true;
+    r.scaleBlocked = true;
     r.weightKnown = true;
     r.bowlG = before;
-    Serial.printf("[feed] пропуск: у мисці %.1f г ≥ ліміт %.1f г\n", before, cfg.bowlSkipG);
+    Serial.println("[feed] пропуск: вага не відкалібрована");
+    return r;
+  }
+  if (haveBefore && before < 0) {
+    r.skipped = true;
+    r.bowlRemoved = true;
+    r.weightKnown = true;
+    r.bowlG = before;
+    Serial.printf("[feed] пропуск: миску знято або вага від'ємна (%.1f г)\n", before);
+    return r;
+  }
+
+  // Для планової подачі не годуємо всліпу, якщо вага тимчасово недоступна,
+  // а останній надійний показник все ще перевищує ліміт миски.
+  bool useWeight = haveBefore;
+  float knownBowlG = before;
+  if (!manual && !haveBefore && haveLastBowlWeight) {
+    useWeight = true;
+    knownBowlG = lastBowlWeightG;
+  }
+
+  // Корм у мисці ще не з'їдено — не годуємо, коли вагу вдалося зчитати прямо зараз
+  // або для планової подачі є останній надійний показник ваги миски.
+  if (!force && cfg.bowlSkipG > 0 && useWeight && knownBowlG >= cfg.bowlSkipG) {
+    r.skipped = true;
+    r.weightKnown = true;
+    r.bowlG = knownBowlG;
+    Serial.printf("[feed] пропуск: у мисці %.1f г ≥ ліміт %.1f г\n", knownBowlG, cfg.bowlSkipG);
     return r;
   }
 
@@ -123,6 +157,10 @@ FeedResult feed(bool manual, bool force) {
     if (readWeight(after)) {
       r.weightKnown = true;
       r.bowlG = after;
+      if (!manual) {
+        haveLastBowlWeight = true;
+        lastBowlWeightG = after;
+      }
       r.deltaG = after - before;
       r.suspectJam = r.deltaG < FEED_MIN_DELTA_G;
       if (!r.suspectJam) learnGramsPerRev(r.deltaG);

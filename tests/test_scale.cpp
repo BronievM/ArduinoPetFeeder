@@ -26,6 +26,7 @@ int main() {
   g_hxRaw = 334567;
   assert(Scale::calibrate(100));
   assert(cfg.calFactor == 1000);
+  assert(cfg.scaleCalibrated);
   cfg = Settings();
   settingsLoad();
   assert(cfg.calFactor == 1000);

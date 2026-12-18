@@ -8,6 +8,8 @@ struct FeedResult {
   float deltaG      = 0;      // приріст ваги за подачу
   bool  suspectJam  = false;  // вага майже не змінилась
   bool  skipped     = false;  // подачу не виконано: у мисці ще є корм (bowlG = скільки)
+  bool  scaleBlocked = false;// подачу заблоковано: вага не відкалібрована
+  bool  bowlRemoved  = false;// подачу заблоковано: основну миску знято або вага показує від'ємне значення
 };
 
 struct HopperInfo {

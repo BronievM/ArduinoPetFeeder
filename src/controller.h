@@ -26,6 +26,7 @@ namespace Controller {
   bool readScale(float& grams, uint8_t samples = 5);
   bool tare();
   bool calibrateScale(float knownGrams);
+  bool scaleCalibrated();
 
   // ---- бункер і сонар ----
   HopperInfo  hopper();                       // робить вимір сонара (~0.2 с)

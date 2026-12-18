@@ -5,12 +5,21 @@
 namespace Dosing {
 
 static float clampRev(float r) {
-  return r < MIN_REV ? MIN_REV : (r > MAX_REV ? MAX_REV : r);
+  r = r < MIN_REV ? MIN_REV : (r > MAX_REV ? MAX_REV : r);
+  if (cfg.gramsPerRev > 0) {
+    float maxRev = MAX_PORTION_G / cfg.gramsPerRev;
+    if (r > maxRev) r = maxRev;
+  }
+  return r;
 }
 
 float gramsPerPortion() { return cfg.gramsPerRev > 0 ? cfg.gramsPerRev * cfg.portionRev : 0; }
 float minGrams()        { return cfg.gramsPerRev > 0 ? cfg.gramsPerRev * MIN_REV : 0; }
-float maxGrams()        { return cfg.gramsPerRev > 0 ? cfg.gramsPerRev * MAX_REV : 0; }
+float maxGrams()        {
+  if (cfg.gramsPerRev <= 0) return 0;
+  float maxG = cfg.gramsPerRev * MAX_REV;
+  return maxG > MAX_PORTION_G ? MAX_PORTION_G : maxG;
+}
 
 void setRevolutions(float revs) {
   cfg.portionRev = clampRev(revs);
@@ -20,6 +29,7 @@ void setRevolutions(float revs) {
 
 DoseResult setGrams(float grams) {
   if (cfg.gramsPerRev <= 0) return DOSE_NEEDS_CAL;
+  if (grams > MAX_PORTION_G) return DOSE_OUT_OF_RANGE;
   float rev = grams / cfg.gramsPerRev;
   if (!(rev >= MIN_REV && rev <= MAX_REV)) return DOSE_OUT_OF_RANGE;   // це ловить і NaN
   cfg.portionTargetG = grams;
@@ -32,6 +42,7 @@ DoseResult setGrams(float grams) {
 // щоб шум вимірювань не смикав порцію щоразу.
 static void recompute(bool force) {
   if (cfg.portionTargetG <= 0 || cfg.gramsPerRev <= 0) return;
+  if (cfg.portionTargetG > MAX_PORTION_G) cfg.portionTargetG = MAX_PORTION_G;
   float rev = cfg.portionTargetG / cfg.gramsPerRev;
   if (!(rev >= MIN_REV && rev <= MAX_REV)) return;                 // поза межами дозатора — лишаємо як є
   if (!force && fabsf(rev - cfg.portionRev) / cfg.portionRev < 0.02f) return;

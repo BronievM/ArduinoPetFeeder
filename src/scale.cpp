@@ -67,6 +67,12 @@ bool tare() {
   return true;
 }
 
+bool calibrated() {
+  return cfg.scaleCalibrated ||
+         (cfg.calFactor != 0 && !isnan(cfg.calFactor) &&
+          !isinf(cfg.calFactor) && cfg.calFactor != -420.0f);
+}
+
 bool calibrate(float knownGrams) {
   if (!enabled() || knownGrams <= 0) return false;
   if (!hx.wait_ready_timeout(1000)) return false;
@@ -74,6 +80,7 @@ bool calibrate(float knownGrams) {
   float factor = raw / knownGrams;
   if (factor == 0 || isnan(factor) || isinf(factor)) return false;
   cfg.calFactor = factor;
+  cfg.scaleCalibrated = true;
   hx.set_scale(factor);
   settingsSave();
   return true;

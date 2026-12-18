@@ -3,6 +3,7 @@
 #include "credentials.h"
 #include "settings.h"
 #include "led.h"
+#include "dosing.h"
 #include "schedule.h"
 #include "controller.h"
 #include "bootwatch.h"
@@ -184,6 +185,50 @@ static const char* BTN_HOME   = "🏠 Головне меню";
 static const char* MAIN_KB =
   "[[\"🍽 Погодувати\",\"📟 Статус\"],[\"⚙️ Меню\"]]";
 
+static String fmtG(float g);
+
+static String moduleButtonLabel(const String& name, ModState state) {
+  const char* icon = state == MOD_OK ? "🟢" : state == MOD_ABSENT ? "🔴" : "⏸️";
+  return String(icon) + " " + name;
+}
+
+static String ledButtonLabel() {
+  switch (Controller::ledMode()) {
+    case 0: return "⚫ Світлодіод: вимкнено";
+    case 1: return "🔴 Світлодіод: лише помилки";
+    default: return "💡 Світлодіод: усі стани";
+  }
+}
+
+static String tlsButtonLabel() {
+  return Tls::verifyEnabled() ? "🔐 TLS: перевірка увімкнена" : "🔓 TLS: перевірка вимкнена";
+}
+
+static String hopperButtonLabel() {
+  HopperInfo h = Controller::hopper();
+  if (!h.known) return "🪣 Бункер: ?";
+  return "🪣 Бункер: " + String(h.percent) + "%";
+}
+
+static String scheduleButtonLabel() {
+  int n = Schedule::enabledCount();
+  return n > 0 ? "📅 Розклад: " + String(n) + "×" : "📅 Розклад: порожній";
+}
+
+static String portionButtonLabel() {
+  float target = Controller::portionTargetGrams();
+  if (target > 0) return "🌀 Порція: " + fmtG(target) + " г";
+  return "🌀 Порція: " + fmtG(Controller::portionRevolutions()) + " об.";
+}
+
+static String apiButtonLabel() {
+  return ApiCore::enabled() ? "🔌 API: увімкнено" : "🔌 API: вимкнено";
+}
+
+static String firmwareButtonLabel() {
+  return "⬆️ Прошивка: " + String(Controller::firmwareVersion());
+}
+
 struct ReplyKb {
   String rows;
   void add(const String& a, const String& b = "") {
@@ -206,16 +251,17 @@ static String keyboardFor(Role r) {
   ReplyKb k;
   switch (currentScreen) {
     case SCREEN_SETTINGS:
-      k.add(BTN_HOPPER, BTN_SCHED);
-      k.add("🌀 Розмір порції", "🔌 Датчики");
-      if (can(PERM_USERS)) k.add("👥 Користувачі", "⬆️ Прошивка");
-      k.add("💡 Світлодіод", "🧭 Майстер");
-      if (can(PERM_API)) k.add("🔌 API та інтеграції", "🔐 Сертифікати");
+      k.add(hopperButtonLabel(), scheduleButtonLabel());
+      k.add(portionButtonLabel(), "🔌 Датчики");
+      if (can(PERM_USERS)) k.add("👥 Користувачі", firmwareButtonLabel());
+      k.add(ledButtonLabel(), "🧭 Майстер");
+      if (can(PERM_API)) k.add(apiButtonLabel(), tlsButtonLabel());
       k.add(BTN_HOME);
       return k.str();
     case SCREEN_MODULES:
-      k.add("🕒 RTC", "⚖️ Вага");
-      k.add("📏 Сонар", "🔍 Знайти модулі");
+      k.add(moduleButtonLabel("RTC", Controller::moduleState(M_RTC)),
+            moduleButtonLabel("Вага", Controller::moduleState(M_SCALE)));
+      k.add(moduleButtonLabel("Сонар", Controller::moduleState(M_SONAR)), "🔍 Знайти модулі");
       k.add(BTN_BACK);
       return k.str();
     case SCREEN_HOPPER:
@@ -674,6 +720,11 @@ static String portionText() {
 }
 
 static String feedReportText(bool manual, const FeedResult& r) {
+  if (r.scaleBlocked)
+    return "⛔ Подачу заблоковано: вага не відкалібрована.\nСпершу відкалібруй вагу в меню «⚙️ Меню → 🔌 Датчики → Вага».";
+  if (r.bowlRemoved)
+    return "⛔ Подачу заблоковано: основну миску знято або вага показує від'ємне значення (" +
+           fmtG(r.bowlG) + " г).\nПоверни миску і спробуй ще раз.";
   if (r.skipped)
     return String("⏭ ") + (manual ? "Ручну" : "Планову") + " подачу пропущено: у мисці ще " + fmtG(r.bowlG) + " г (ліміт " +
            fmtG(Controller::bowlSkipGrams()) + " г).\nКорм не з'їдено — наступна подача за розкладом.";
@@ -704,7 +755,7 @@ static bool feedCritical(const FeedResult& r) {
 
 static void showSettingsMenu(const String& chat, const String& note) {
   currentScreen = SCREEN_SETTINGS;
-  String text = "⚙️ Налаштування\nОберіть потрібний розділ:";
+  String text = "⚙️ Налаштування\nОберіть розділ. Стани перемикачів показані на кнопках:";
   showPanel(chat, withNote(note, text), "");
 }
 
@@ -715,13 +766,10 @@ static void showModulesMenu(const String& chat, const String& note) {
   ModState ss = Controller::moduleState(M_SONAR);
 
   String text = "🔌 Датчики і модулі\n"
-                "Обери модуль — там докладний опис, підключення і налаштування.\n\n"
-                "🕒 RTC (годинник) — " + stateLabel(rs) + "\n"
-                "⚖️ Вага (HX711) — " + stateLabel(ws) + "\n"
-                "📏 Сонар (HC-SR04) — " + stateLabel(ss) + "\n\n"
-                "✅ працює · ⚠️ увімкнено, але не знайдено · ⏸ вимкнено вручну.";
+                "Обери модуль для деталей. Стан видно на кнопках:\n"
+                "🟢 працює · 🔴 не знайдено · ⏸️ вимкнено.";
   if (rs == MOD_ABSENT || ws == MOD_ABSENT || ss == MOD_ABSENT)
-    text += "\n⚠️ Перевір підключення модулів, позначених ⚠️.";
+    text += "\n🔴 Перевір підключення модулів.";
 
   Kb k;
   k.add(ib("🧹 Скинути все", "reset"));
@@ -732,19 +780,15 @@ static void showRtcMenu(const String& chat, const String& note) {
   currentScreen = SCREEN_RTC;
   ModState rs = Controller::moduleState(M_RTC);
 
-  String text = "🕒 Час і RTC\n"
-                "RTC — окремий годинник на батарейці. Тримає точний час без інтернету і після "
-                "відключення живлення. Без нього час береться з інтернету (NTP) і після "
-                "перезавантаження без Wi-Fi губиться — розклад тоді не спрацює.\n\n";
+  String text = "🕒 Час і RTC\n";
   text += "Стан: " + stateLabel(rs) + "\n";
-  text += "Підключення: I2C — SDA GPIO" + String(I2C_SDA) + ", SCL GPIO" + String(I2C_SCL) + "\n";
   text += timeLine() + "\n";
   if (rs == MOD_ABSENT)
-    text += "\n⚠️ Модуль увімкнено, але на шині I2C його не видно. Перевір дроти й живлення, потім «🔍 Знайти RTC».";
+    text += "\n⚠️ RTC не знайдено.";
   else if (rs == MOD_OFF)
-    text += "\n⏸ RTC вимкнено вручну — час береться тільки з інтернету (NTP).";
+    text += "\n⏸ RTC вимкнено.";
   else
-    text += "\nЧас у RTC можна синхронізувати з інтернетом або задати вручну.";
+    text += "\nЧас береться з RTC або інтернету.";
 
   Kb k;
   k.add(ib(Controller::moduleUserEnabled(M_RTC) ? "⏸ Вимкнути RTC" : "▶️ Увімкнути RTC", "e_rtc"),
@@ -759,22 +803,22 @@ static void showScaleMenu(const String& chat, const String& note) {
   currentScreen = SCREEN_SCALE;
   ModState ws = Controller::moduleState(M_SCALE);
 
-  String text = "⚖️ Вага (HX711)\n"
-                "Тензодатчик під мискою. Після кожної подачі міряє, скільки грамів видано, "
-                "попереджає, якщо вага не змінилась (порожньо/заклинило), і сам уточнює «грам на оберт».\n\n";
+  String text = "⚖️ Вага (HX711)\n";
   text += "Стан: " + stateLabel(ws) + "\n";
-  text += "Підключення: HX711 — DT GPIO" + String(HX_DT) + ", SCK GPIO" + String(HX_SCK) + "\n";
   if (ws == MOD_OK) {
     float g;
-    if (Controller::readScale(g, 5)) text += "У мисці зараз: " + String(g, 1) + " г\n";
-    else text += "У мисці зараз: не вдалось зчитати\n";
-    text += "Коефіцієнт калібрування: " + String(cfg.calFactor, 2) + "\n";
-    text += "\nКалібрування: зніми все з ваги → бот її обнулить → поклади вантаж відомої ваги і напиши його вагу в грамах.\n"
-            "«Тарувати» просто обнуляє показ (наприклад, після зміни миски).";
+    if (!Controller::scaleCalibrated()) {
+      text += "⛔ Не відкалібровано: подачі заблоковано\n";
+    } else if (Controller::readScale(g, 5)) {
+      if (g < 0) text += "⛔ Миску знято: " + String(g, 1) + " г\n";
+      else text += "У мисці: " + String(g, 1) + " г\n";
+    } else {
+      text += "⚠️ Вага недоступна\n";
+    }
   } else if (ws == MOD_ABSENT) {
-    text += "\n⚠️ Модуль не відповідає. Перевір дроти DT/SCK і живлення, потім «🔍 Знайти вагу».";
+    text += "\n⚠️ Вага не знайдена.";
   } else {
-    text += "\n⏸ Вимкнено: подачі йдуть без зважування, у звіті буде «Вагу вимкнено».";
+    text += "\n⏸ Вага вимкнена.";
   }
 
   Kb k;
@@ -820,29 +864,29 @@ static void showStatus(const String& chat, const String& note) {
   String text = "📟 Статус годівниці\n";
   text += timeLine() + "\n";
   text += "🍽 Сьогодні подач: " + String(Controller::feedsToday()) +
-          " · остання: " + Controller::lastFeedTime() +
-          (lastFeedBy.length() ? " (" + lastFeedBy + ")" : String("")) + "\n";
+          " · остання: " + Controller::lastFeedTime() + "\n";
 
   HopperInfo h = Controller::hopper();
-  text += hopperLine(h) + "\n";
-  String f = forecastLine(h);
-  if (f.length()) text += f + "\n";
+  if (h.known) {
+    text += "🪣 Бункер: ≈ " + String(h.percent) + "%";
+    if (h.remainingG >= 0) text += " (" + String((int)(h.remainingG + 0.5f)) + " г)";
+    text += "\n";
+  } else {
+    text += "🪣 Бункер: немає даних\n";
+  }
 
   float g;
   ModState ws = Controller::moduleState(M_SCALE);
-  if (ws == MOD_OFF) text += "⚖️ Вага: вимкнено\n";
-  else if (ws == MOD_ABSENT) text += "⚖️ Вага: не знайдено\n";
-  else if (Controller::readScale(g, 5)) text += "⚖️ У мисці: " + String(g, 1) + " г\n";
-  else text += "⚖️ Вага: не вдалось зчитати\n";
+  if (ws == MOD_OFF) text += "⚖️ Миска: датчик вимкнено\n";
+  else if (ws == MOD_ABSENT) text += "⚠️ Миска: датчик не знайдено\n";
+  else if (!Controller::scaleCalibrated()) text += "⛔ Миска: вага не відкалібрована\n";
+  else if (Controller::readScale(g, 5)) {
+    if (g < 0) text += "⛔ Миску знято\n";
+    else text += "⚖️ У мисці: " + String(g, 1) + " г\n";
+  }
+  else text += "⚠️ Вага недоступна\n";
 
   text += "🌀 Порція: " + portionText();
-  text += "\n📶 Wi-Fi: " + String(WiFi.RSSI()) + " dBm";
-  if (can(PERM_SETTINGS)) {
-    text += "\n🔧 Прошивка: " + String(Controller::firmwareVersion());
-    text += "\n" + moduleSummary();
-    text += "\n" + uptimeLine();
-    text += "\n\nℹ️ Налаштування: ⚙️ Меню → 🔌 Датчики. Бункер: 🪣 Бункер.";
-  }
 
   Kb k;
   k.add(ib("🔄 Оновити", "r"), ib("✖️ Закрити", "x"));
@@ -854,7 +898,6 @@ static void showHopperMenu(const String& chat, const String& note) {
   HopperInfo h = Controller::hopper();
   String text = "🪣 Бункер\n" + hopperLine(h) + "\n";
   String f = forecastLine(h);
-  if (f.length()) text += f + "\n";
   float gp = Controller::gramsPerPortion();
   text += "\nЄмність: " + String(cfg.hopperCapacityG, 0) + " г · порція: " +
           (gp > 0 ? "≈ " + String(gp, 0) + " г" : String("невідомо")) +
@@ -875,10 +918,7 @@ static void showSonarMenu(const String& chat, const String& note) {
   currentScreen = SCREEN_SONAR;
   ModState ss = Controller::moduleState(M_SONAR);
 
-  String text = "📏 Сонар (HC-SR04)\n"
-                "Ультразвуковий датчик зверху бункера міряє відстань до поверхні корму. "
-                "З цього бот рахує залишок і попереджає, коли корму мало (сповіщення працюють тільки "
-                "з відкаліброваним сонаром).\n\n";
+  String text = "📏 Сонар (HC-SR04)\n";
   text += "Стан: " + stateLabel(ss) + "\n";
   text += "Підключення: TRIG GPIO" + String(HCSR04_TRIG) + ", ECHO GPIO" + String(HCSR04_ECHO) + "\n";
 
@@ -1117,15 +1157,11 @@ static void showPortionMenu(const String& chat, const String& note) {
   float gpr = Controller::gramsPerRevolution();
   float tg = Controller::portionTargetGrams();
 
-  String text = "🌀 Розмір порції\nЗараз: " + portionText() + (tg > 0 ? " — задано в грамах" : " — задано в обертах") + "\n";
-  if (gpr > 0) {
-    text += "1 оберт шнека ≈ " + fmtG(gpr) + " г.\n";
-    text += "Можна задати від " + fmtG(Controller::portionMinGrams()) + " до " + fmtG(Controller::portionMaxGrams()) + " г.\n";
-  } else {
-    text += "Скільки грамів дає 1 оберт, ще невідомо — потрібне калібрування дозатора (🧪).\n";
-  }
-  if (tg > 0)
-    text += "Оберти підлаштовуються самі, коли вага уточнює «грам на оберт», тож порція лишається ≈ заданою.\n";
+  String text = "🌀 Розмір порції\n" + portionText();
+  text += tg > 0 ? " · грами\n" : " · оберти\n";
+  if (gpr > 0) text += "1 оберт ≈ " + fmtG(gpr) + " г\n";
+  else text += "Грам на оберт невідомий\n";
+  text += "Ліміт порції: " + String((int)Dosing::MAX_PORTION_G) + " г\n";
   float bl = Controller::bowlSkipGrams();
   text += "🥣 Не годувати, якщо в мисці ≥ " + (bl > 0 ? fmtG(bl) + " г" : String("— (вимкнено)"));
   if (!modActive(M_SCALE)) text += " · потрібна вага";
@@ -1360,6 +1396,17 @@ static FeedResult doFeed(const String& chat, bool force = false) {
   int id = sendMsg(chat, "🍽 Подаю порцію...");
 
   FeedResult r = Controller::feed(true, force, Users::displayName(me));
+  if (r.scaleBlocked) {
+    if (id > 0) delMsg(chat, id);
+    sendMsg(chat, "⛔ Подачу заблоковано: вага не відкалібрована.\nВідкалібруй вагу в меню «⚙️ Меню → 🔌 Датчики → Вага».");
+    return r;
+  }
+  if (r.bowlRemoved) {
+    if (id > 0) delMsg(chat, id);
+    sendMsg(chat, "⛔ Подачу заблоковано: основну миску знято або вага показує від'ємне значення (" +
+                  fmtG(r.bowlG) + " г).\nПоверни миску і спробуй ще раз.");
+    return r;
+  }
   if (r.skipped) {
     // у мисці ще є корм — без підтвердження не годуємо
     if (id > 0) delMsg(chat, id);
@@ -1594,7 +1641,7 @@ static void handleAwaitedInput(const String& chat, const String& text) {
       break;
 
     case AWAIT_CAL_DOSE:
-      if (parsePositive(text, v) && v <= 2000) {
+      if (parsePositive(text, v) && v <= (int)Dosing::MAX_PORTION_G) {
         Controller::setGramsPerPortion(v);
         awaitState = AWAIT_NONE;
         showPortionMenu(chat, "✅ Дозатор відкалібровано: 1 оберт ≈ " + fmtG(Controller::gramsPerRevolution()) + " г.");
@@ -1690,21 +1737,22 @@ static String replyKeyboardAction(const String& text) {
 
   switch (currentScreen) {
     case SCREEN_SETTINGS:
-      if (text == BTN_HOPPER) return "sh";
-      if (text == BTN_SCHED) return "ss";
-      if (text == "🌀 Розмір порції") return "port";
+      if (text == BTN_HOPPER || text.startsWith("🪣 Бункер:")) return "sh";
+      if (text == BTN_SCHED || text.startsWith("📅 Розклад:")) return "ss";
+      if (text == "🌀 Розмір порції" || text.startsWith("🌀 Порція:")) return "port";
       if (text == "🔌 Датчики") return "mod";
       if (text == "👥 Користувачі") return "us";
-      if (text == "⬆️ Прошивка") return "fw";
-      if (text == "💡 Світлодіод") return "led";
+      if (text == "⬆️ Прошивка" || text.startsWith("⬆️ Прошивка:")) return "fw";
+      if (text == "💡 Світлодіод" || text.startsWith("⚫ Світлодіод:") ||
+          text.startsWith("🔴 Світлодіод:") || text.startsWith("💡 Світлодіод:")) return "led";
       if (text == "🧭 Майстер") return "wz";
-      if (text == "🔌 API та інтеграції") return "api";
-      if (text == "🔐 Сертифікати") return "tls";
+      if (text == "🔌 API та інтеграції" || text.startsWith("🔌 API:")) return "api";
+      if (text == "🔐 Сертифікати" || text.startsWith("🔐 TLS:") || text.startsWith("🔓 TLS:")) return "tls";
       break;
     case SCREEN_MODULES:
-      if (text == "🕒 RTC") return "o_rtc";
-      if (text == "⚖️ Вага") return "o_scale";
-      if (text == "📏 Сонар") return "o_sonar";
+      if (text == "🕒 RTC" || text.endsWith(" RTC")) return "o_rtc";
+      if (text == "⚖️ Вага" || text.endsWith(" Вага")) return "o_scale";
+      if (text == "📏 Сонар" || text.endsWith(" Сонар")) return "o_sonar";
       if (text == "🔍 Знайти модулі") return "find";
       break;
     case SCREEN_HOPPER:
