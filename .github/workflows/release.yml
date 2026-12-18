@@ -70,4 +70,22 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ env.FW }}
-          generate_release_notes: true
+          body_path: .github/release-body.md
+
+      - name: Mark release as latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release_id="$(
+            curl -fsSL \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" |
+              python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])'
+          )"
+          curl -fsSL \
+            -X PATCH \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
+            -d '{"make_latest":"true"}'
