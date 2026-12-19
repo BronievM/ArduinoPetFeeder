@@ -192,6 +192,36 @@ static String moduleButtonLabel(const String& name, ModState state) {
   return String(icon) + " " + name;
 }
 
+static String hopperButtonLabel() {
+  HopperInfo h = Controller::hopper();
+  const char* icon = !h.known ? "⚪" : h.percent <= cfg.lowAlertPct ? "🔴" : "🟢";
+  return String(icon) + " Бункер";
+}
+
+static String scheduleButtonLabel() {
+  return Schedule::enabledCount() > 0 ? "🟢 Розклад" : "⚪ Розклад";
+}
+
+static String portionButtonLabel() {
+  return Controller::portionTargetGrams() > 0 ? "⚖️ Порція" : "🌀 Порція";
+}
+
+static String ledButtonLabel() {
+  switch (Controller::ledMode()) {
+    case 0: return "⚫ Світлодіод";
+    case 1: return "🔴 Світлодіод";
+    default: return "💡 Світлодіод";
+  }
+}
+
+static String apiButtonLabel() {
+  return ApiCore::enabled() ? "🟢 API" : "⏸️ API";
+}
+
+static String tlsButtonLabel() {
+  return Tls::verifyEnabled() ? "🔐 Сертифікати" : "🔓 Сертифікати";
+}
+
 struct ReplyKb {
   String rows;
   void add(const String& a, const String& b = "") {
@@ -214,11 +244,11 @@ static String keyboardFor(Role r) {
   ReplyKb k;
   switch (currentScreen) {
     case SCREEN_SETTINGS:
-      k.add(BTN_HOPPER, BTN_SCHED);
-      k.add("🌀 Порція", "🔌 Датчики");
+      k.add(hopperButtonLabel(), scheduleButtonLabel());
+      k.add(portionButtonLabel(), "🔌 Датчики");
       if (can(PERM_USERS)) k.add("👥 Користувачі", "⬆️ Прошивка");
-      k.add("💡 Світлодіод", "🧭 Майстер");
-      if (can(PERM_API)) k.add("🔌 API", "🔐 Сертифікати");
+      k.add(ledButtonLabel(), "🧭 Майстер");
+      if (can(PERM_API)) k.add(apiButtonLabel(), tlsButtonLabel());
       k.add(BTN_HOME);
       return k.str();
     case SCREEN_MODULES:
@@ -1719,17 +1749,23 @@ static String replyKeyboardAction(const String& text) {
 
   switch (currentScreen) {
     case SCREEN_SETTINGS:
-      if (text == BTN_HOPPER || text.startsWith("🪣 Бункер:")) return "sh";
-      if (text == BTN_SCHED || text.startsWith("📅 Розклад:")) return "ss";
-      if (text == "🌀 Порція" || text == "🌀 Розмір порції" || text.startsWith("🌀 Порція:")) return "port";
+      if (text == BTN_HOPPER || text == "🟢 Бункер" || text == "🔴 Бункер" || text == "⚪ Бункер" ||
+          text.startsWith("🪣 Бункер:")) return "sh";
+      if (text == BTN_SCHED || text == "🟢 Розклад" || text == "⚪ Розклад" ||
+          text.startsWith("📅 Розклад:")) return "ss";
+      if (text == "🌀 Порція" || text == "⚖️ Порція" || text == "🌀 Розмір порції" ||
+          text.startsWith("🌀 Порція:")) return "port";
       if (text == "🔌 Датчики") return "mod";
       if (text == "👥 Користувачі") return "us";
       if (text == "⬆️ Прошивка" || text.startsWith("⬆️ Прошивка:")) return "fw";
-      if (text == "💡 Світлодіод" || text.startsWith("⚫ Світлодіод:") ||
-          text.startsWith("🔴 Світлодіод:") || text.startsWith("💡 Світлодіод:")) return "led";
+      if (text == "⚫ Світлодіод" || text == "🔴 Світлодіод" || text == "💡 Світлодіод" ||
+          text.startsWith("⚫ Світлодіод:") || text.startsWith("🔴 Світлодіод:") ||
+          text.startsWith("💡 Світлодіод:")) return "led";
       if (text == "🧭 Майстер") return "wz";
-      if (text == "🔌 API" || text == "🔌 API та інтеграції" || text.startsWith("🔌 API:")) return "api";
-      if (text == "🔐 Сертифікати" || text.startsWith("🔐 TLS:") || text.startsWith("🔓 TLS:")) return "tls";
+      if (text == "🟢 API" || text == "⏸️ API" || text == "🔌 API та інтеграції" ||
+          text == "🔌 API" || text.startsWith("🔌 API:")) return "api";
+      if (text == "🔐 Сертифікати" || text == "🔓 Сертифікати" ||
+          text.startsWith("🔐 TLS:") || text.startsWith("🔓 TLS:")) return "tls";
       break;
     case SCREEN_MODULES:
       if (text == "🕒 RTC" || text.endsWith(" RTC")) return "o_rtc";
@@ -2185,7 +2221,7 @@ static void handleCallback(const String& chat, const String& data, int msgId, co
   } else if (data == "fwc") {
     String why, err;
     if (!Controller::otaCanStart(why)) { showFirmwareMenu(chat, "⏳ Зараз не можна: " + why + "."); return; }
-    showBusy(chat, "🔍 Перевіряю GitHub…\nЦе може зайняти до 15 секунд.");
+    showBusy(chat, "🔍 Перевіряю GitHub…\nЯкщо зв’язок не вдасться встановити, поверну помилку.");
     ghHave = Controller::otaCheckGithub(ghRel, err);
     ghAt = millis();
     if (!ghHave) showFirmwareMenu(chat, "❌ " + err + ".");

@@ -26,7 +26,7 @@ static std::vector<uint8_t> image(size_t n, uint8_t magic = 0xE9, uint8_t chipLo
 }
 static std::vector<int> g_pct;
 static void onProgress(int p) { g_pct.push_back(p); }
-static void fresh(std::vector<uint8_t> img) { g_net.reset(); g_pages.clear(); Update.reset(); g_pct.clear(); g_millis = 100000; g_net.data = img; }
+static void fresh(std::vector<uint8_t> img) { g_net.reset(); g_pages.clear(); g_handshakeTimeoutSeconds = 0; Update.reset(); g_pct.clear(); g_millis = 100000; g_net.data = img; }
 static bool flag(const char* k) { Preferences p; p.begin("ota", false); return p.getBool(k, false); }
 static int  iflag(const char* k) { Preferences p; p.begin("ota", false); return p.getInt(k, -1); }
 static void setPend(bool pend, int boots) { Preferences p; p.begin("ota", false); p.putBool("pend", pend); p.putInt("boots", boots); }
@@ -68,6 +68,7 @@ int main() {
   printf("1) завантаження: байти цілі, прогрес 0→100, прапорці нової прошивки, редірект ввімкнено\n");
   clearAll(); fresh(image(300000));
   CHECK(Ota::install(TG, 300000, onProgress, err) && Update.ended && Update.data == g_net.data && g_net.followed);
+  CHECK(g_net.connectTimeout == 10000 && g_net.readTimeout == 15000 && g_handshakeTimeoutSeconds == 10);
   CHECK(!g_pct.empty() && g_pct.back() == 100 && flag("pend") && flag("nt") && iflag("boots") == 0);
 
   printf("2) дрібні шматки (<16 байт у першому) — заголовок усе одно перевіряється\n");
@@ -123,6 +124,7 @@ int main() {
   Ota::Release rel;
   CHECK(Ota::githubConfigured() && String(Ota::githubRepo()) == "owner/repo");
   CHECK(Ota::githubCheck(rel, err));
+  CHECK(g_net.connectTimeout == 10000 && g_net.readTimeout == 15000 && g_handshakeTimeoutSeconds == 10);
   CHECK(rel.tag == "v1.2.0" && rel.assetSize == 1234567 && rel.newer);
   CHECK(rel.assetUrl == "https://github.com/owner/repo/releases/download/v1.2.0/firmware.bin");   // не sha256-файл
   CHECK(has(rel.notes, "Що нового") && has(rel.notes, "\"OTA\"") && has(rel.notes, "\n"));        // екранування знято

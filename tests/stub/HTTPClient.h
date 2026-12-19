@@ -12,6 +12,8 @@ struct FakeNet {
   size_t pos = 0;
   std::string url;
   std::map<std::string, std::string> headers;       // що надіслав клієнт
+  int32_t connectTimeout = 0;
+  uint16_t readTimeout = 0;
   bool followed = false;
   int postCode = 200;                                // що відповідає сервер на POST
   std::vector<std::string> postBodies;
@@ -39,7 +41,8 @@ struct FakeStream : WiFiClient {
 };
 inline FakeStream g_stream;
 struct HTTPClient {
-  void setTimeout(unsigned) {}
+  void setTimeout(uint16_t timeout) { g_net.readTimeout = timeout; }
+  void setConnectTimeout(int32_t timeout) { g_net.connectTimeout = timeout; }
   void setFollowRedirects(followRedirects_t f) { g_net.followed = (f != HTTPC_DISABLE_FOLLOW_REDIRECTS); }
   void addHeader(const String& k, const String& v) { g_net.headers[k.s] = v.s; }
   bool begin(WiFiClient&, const String& url) {

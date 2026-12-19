@@ -142,6 +142,12 @@ bool takeNotice(String& from, String& to, bool& rolledBack) {
 bool githubConfigured() { return GITHUB_REPO[0] != '\0'; }
 const char* githubRepo() { return GITHUB_REPO; }
 
+static void configureHttpTimeouts(WiFiClientSecure& client, HTTPClient& http) {
+  client.setHandshakeTimeout(10);  // секунди; інакше ESP32 core чекає до 120 секунд
+  http.setConnectTimeout(10000);
+  http.setTimeout(15000);
+}
+
 bool githubUrlAllowed(const String& url) {
   if (!githubConfigured()) return false;
   String prefix = String("https://github.com/") + GITHUB_REPO + "/releases/download/";
@@ -312,7 +318,7 @@ bool githubCheck(Release& rel, String& err) {
   Tls::Mode tm = Tls::configure(client, Tls::GROUP_GITHUB);
   if (Tls::verifyEnabled() && tm != Tls::VERIFIED) { err = "перевірка сертифікатів увімкнена, але недоступна (немає коренів GitHub у trust_roots.h або не синхронізовано годинник)"; return false; }
   HTTPClient http;
-  http.setTimeout(15000);
+  configureHttpTimeouts(client, http);
   String url = String("https://api.github.com/repos/") + GITHUB_REPO + "/releases/latest";
   if (!http.begin(client, url)) { err = "не вдалось відкрити з'єднання"; return false; }
   http.addHeader("Accept", "application/vnd.github+json");
@@ -406,7 +412,7 @@ bool install(const String& url, uint32_t expectedSize, ProgressFn progress, Stri
   Tls::Mode tm = Tls::configure(client, Tls::groupForUrl(url));
   if (Tls::verifyEnabled() && tm != Tls::VERIFIED) { err = "перевірка сертифікатів увімкнена, але недоступна (немає коренів у trust_roots.h або не синхронізовано годинник)"; return false; }
   HTTPClient http;
-  http.setTimeout(15000);
+  configureHttpTimeouts(client, http);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);     // GitHub віддає файл через редірект на CDN
   if (!http.begin(client, url)) { err = "не вдалось відкрити з'єднання"; return false; }
 

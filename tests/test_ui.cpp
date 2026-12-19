@@ -197,11 +197,11 @@ int main() {
 
   printf("9) світлодіод: усі стани → вимкнений → лише помилки → усі стани\n");
   msg("111", "⚙️ Меню");
-  CHECK(replyButton("111", "🪣 Бункер") && replyButton("111", "📅 Розклад") &&
+  CHECK(replyButton("111", "🟢 Бункер") && replyButton("111", "🟢 Розклад") &&
         !anyButton("111", "sh") && !anyButton("111", "ss"));
   int oldKeyboardId = lastReplyKeyboard("111")->id;
   size_t navigationStart = g_sent.size();
-  msg("111", "🪣 Бункер");
+  msg("111", "🟢 Бункер");
   size_t panelIndex = g_sent.size(), oldKeyboardDeleteIndex = g_sent.size();
   for (size_t i = navigationStart; i < g_sent.size(); i++) {
     if (g_sent[i].cmd == "sendMessage" && has(F(g_sent[i], "reply_markup.inline_keyboard"), "callback_data"))
@@ -211,10 +211,13 @@ int main() {
   }
   CHECK(panelIndex < oldKeyboardDeleteIndex && has(lastText("111"), "Бункер"));
   msg("111", "⬅️ Назад"); CHECK(has(lastText("111"), "Налаштування"));
-  msg("111", "📅 Розклад"); CHECK(has(lastText("111"), "Розклад"));
+  msg("111", "🟢 Розклад"); CHECK(has(lastText("111"), "Розклад"));
   msg("111", "⬅️ Назад"); CHECK(has(lastText("111"), "Налаштування"));
-  CHECK(replyButton("111", "⬆️ Прошивка") && replyButton("111", "🔌 API") &&
-        replyButton("111", "🔐 Сертифікати") && !replyButton("111", "⬆️ Прошивка: 1.0.6a"));
+  CHECK(replyButton("111", "⬆️ Прошивка") && replyButton("111", "⏸️ API") &&
+        replyButton("111", "🔓 Сертифікати") && replyButton("111", "⚖️ Порція") &&
+        !replyButton("111", "⬆️ Прошивка: 1.0.6a"));
+  msg("111", "⚖️ Порція"); CHECK(has(lastText("111"), "Розмір порції"));
+  msg("111", "⬅️ Назад"); CHECK(has(lastText("111"), "Налаштування"));
   msg("111", "🔌 Датчики");
   CHECK(replyButton("111", "🔴 Сонар"));
   msg("111", "🔴 Сонар"); CHECK(has(lastText("111"), "Сонар (HC-SR04)"));
@@ -223,11 +226,11 @@ int main() {
   CHECK(replyButton("111", "💡 Світлодіод"));
   msg("111", "💡 Світлодіод");
   CHECK(cfg.ledMode == 0 && g_ledColor == 0 && has(lastText("111"), "вимкнений") &&
-        replyButton("111", "💡 Світлодіод"));
-  msg("111", "💡 Світлодіод");
+        replyButton("111", "⚫ Світлодіод"));
+  msg("111", "⚫ Світлодіод");
   CHECK(cfg.ledMode == 1 && g_ledColor == 0 && has(lastText("111"), "лише помилки") &&
-        replyButton("111", "💡 Світлодіод"));    // Wi-Fi є — діод мовчить
-  msg("111", "💡 Світлодіод");
+        replyButton("111", "🔴 Світлодіод"));    // Wi-Fi є — діод мовчить
+  msg("111", "🔴 Світлодіод");
   CHECK(cfg.ledMode == 2 && g_ledColor == 0x003200 &&
         replyButton("111", "💡 Світлодіод"));
 
@@ -313,10 +316,12 @@ int main() {
 
   printf("14) API та інтеграції: екран, токени, вебхук, права, повідомлення про подачу через API\n");
   g_net.reset(); g_pages.clear();
-  msg("111", "⚙️ Меню"); msg("111", "🔌 API та інтеграції");
+  msg("111", "⚙️ Меню"); msg("111", "⏸️ API");
   CHECK(has(lastText("111"), "API та інтеграції") && has(lastText("111"), "HTTP API: ⏸ вимкнено") && has(lastText("111"), "без шифрування"));
   cb("111", "ap1", PANEL("111"));
   CHECK(ApiCore::enabled() && has(lastText("111"), "http://192.168.1.50:8080/api/v1"));
+  msg("111", "⬅️ Назад"); CHECK(replyButton("111", "🟢 API"));
+  msg("111", "🟢 API"); CHECK(has(lastText("111"), "API та інтеграції"));
   m = g_sent.size(); cb("111", "ap2", PANEL("111"));
   { std::string t = lastText("111");
     CHECK(has(t, ApiCore::readToken().c_str()) && has(t, ApiCore::controlToken().c_str()) && has(t, Webhook::secret().c_str()) && has(t, "Authorization: Bearer"));
@@ -351,17 +356,17 @@ int main() {
   printf("15) сертифікати: вимкнено за замовчуванням, вмикається з перевіркою зв'язку, відкат при збої, автовідключення при старті\n");
   CHECK(!cfg.tlsVerify);
   msg("111", "⚙️ Меню");
-  CHECK(replyButton("111", "🔐 Сертифікати") && has(lastText("111"), "Налаштування"));
-  msg("111", "🔐 Сертифікати");
+  CHECK(replyButton("111", "🔓 Сертифікати") && has(lastText("111"), "Налаштування"));
+  msg("111", "🔓 Сертифікати");
   CHECK(cfg.tlsVerify && has(lastText("111"), "Перевірку сертифікатів увімкнено") &&
         replyButton("111", "🔐 Сертифікати"));
   msg("111", "🔐 Сертифікати");
   CHECK(!cfg.tlsVerify && has(lastText("111"), "вимкнено") &&
-        replyButton("111", "🔐 Сертифікати"));
+        replyButton("111", "🔓 Сертифікати"));
   g_tlsFailWhenVerified = true;                                    // з перевіркою зв'язку немає — не лишаємо годівницю «німою»
-  msg("111", "🔐 Сертифікати");
+  msg("111", "🔓 Сертифікати");
   CHECK(!cfg.tlsVerify && has(lastText("111"), "Лишаю вимкненою") &&
-        replyButton("111", "🔐 Сертифікати"));
+        replyButton("111", "🔓 Сертифікати"));
   g_tlsFailWhenVerified = false;
   Tls::setClockForTest([]() -> time_t { return 1000; });           // годинник не синхронізовано
   msg("111", "🔐 Сертифікати");

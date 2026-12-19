@@ -1,5 +1,6 @@
 #pragma once
 #include "WiFi.h"
+inline unsigned long g_handshakeTimeoutSeconds = 0;
 struct WiFiClient {
   virtual ~WiFiClient() {}
   virtual int available() { return 0; }
@@ -10,5 +11,6 @@ struct WiFiClientSecure : WiFiClient {
   bool insecure = false; int stops = 0;
   void setInsecure() { insecure = true; ca = nullptr; }
   void setCACert(const char* pem) { ca = pem; insecure = false; }
+  void setHandshakeTimeout(unsigned long seconds) { g_handshakeTimeoutSeconds = seconds; }
   void stop() { stops++; }
 };
