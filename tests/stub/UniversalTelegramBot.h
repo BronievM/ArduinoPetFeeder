@@ -37,6 +37,7 @@ class UniversalTelegramBot {
     if (g_tlsFailWhenVerified && cl && cl->ca) return String();
     Sent s; s.cmd = cmd.s; s.f = *payload.m;
     std::string resp = "{\"ok\":true,\"result\":{}}";
+    if (cmd.s == "getMe") resp = "{\"ok\":true,\"result\":{\"username\":\"feed_bookie_bot\"}}";
     if (cmd.s == "sendMessage") { s.id = ++g_nextId; resp = "{\"ok\":true,\"result\":{\"message_id\":" + std::to_string(s.id) + ",\"chat\":{}}}"; }
     g_sent.push_back(s);
     return String(resp);

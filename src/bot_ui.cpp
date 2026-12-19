@@ -192,43 +192,6 @@ static String moduleButtonLabel(const String& name, ModState state) {
   return String(icon) + " " + name;
 }
 
-static String ledButtonLabel() {
-  switch (Controller::ledMode()) {
-    case 0: return "⚫ Світлодіод: вимкнено";
-    case 1: return "🔴 Світлодіод: лише помилки";
-    default: return "💡 Світлодіод: усі стани";
-  }
-}
-
-static String tlsButtonLabel() {
-  return Tls::verifyEnabled() ? "🔐 TLS: перевірка увімкнена" : "🔓 TLS: перевірка вимкнена";
-}
-
-static String hopperButtonLabel() {
-  HopperInfo h = Controller::hopper();
-  if (!h.known) return "🪣 Бункер: ?";
-  return "🪣 Бункер: " + String(h.percent) + "%";
-}
-
-static String scheduleButtonLabel() {
-  int n = Schedule::enabledCount();
-  return n > 0 ? "📅 Розклад: " + String(n) + "×" : "📅 Розклад: порожній";
-}
-
-static String portionButtonLabel() {
-  float target = Controller::portionTargetGrams();
-  if (target > 0) return "🌀 Порція: " + fmtG(target) + " г";
-  return "🌀 Порція: " + fmtG(Controller::portionRevolutions()) + " об.";
-}
-
-static String apiButtonLabel() {
-  return ApiCore::enabled() ? "🔌 API: увімкнено" : "🔌 API: вимкнено";
-}
-
-static String firmwareButtonLabel() {
-  return "⬆️ Прошивка: " + String(Controller::firmwareVersion());
-}
-
 struct ReplyKb {
   String rows;
   void add(const String& a, const String& b = "") {
@@ -251,11 +214,11 @@ static String keyboardFor(Role r) {
   ReplyKb k;
   switch (currentScreen) {
     case SCREEN_SETTINGS:
-      k.add(hopperButtonLabel(), scheduleButtonLabel());
-      k.add(portionButtonLabel(), "🔌 Датчики");
-      if (can(PERM_USERS)) k.add("👥 Користувачі", firmwareButtonLabel());
-      k.add(ledButtonLabel(), "🧭 Майстер");
-      if (can(PERM_API)) k.add(apiButtonLabel(), tlsButtonLabel());
+      k.add(BTN_HOPPER, BTN_SCHED);
+      k.add("🌀 Порція", "🔌 Датчики");
+      if (can(PERM_USERS)) k.add("👥 Користувачі", "⬆️ Прошивка");
+      k.add("💡 Світлодіод", "🧭 Майстер");
+      if (can(PERM_API)) k.add("🔌 API", "🔐 Сертифікати");
       k.add(BTN_HOME);
       return k.str();
     case SCREEN_MODULES:
@@ -315,6 +278,24 @@ static bool respOk(const String& r) {
 static bool pingTelegram() {
   DynamicJsonDocument d(64);
   return respOk(tgPost("getMe", d, false));
+}
+
+static bool telegramBotUsername(String& username) {
+  static String cached;
+  if (cached.length()) {
+    username = cached;
+    return true;
+  }
+
+  DynamicJsonDocument d(64);
+  String response = tgPost("getMe", d, false);
+  if (!respOk(response)) return false;
+  DynamicJsonDocument profile(512);
+  if (deserializeJson(profile, response)) return false;
+  username = profile["result"]["username"].as<String>();
+  if (!username.length()) return false;
+  cached = username;
+  return true;
 }
 
 // Перезапускаємо з'єднання бота з поточними налаштуваннями перевірки сертифіката.
@@ -410,6 +391,10 @@ static void answerNow(const String& text = "") {
 // ---- inline-клавіатури ----
 static String ib(const String& label, const String& data) {
   return "{\"text\":\"" + label + "\",\"callback_data\":\"" + data + "\"}";
+}
+
+static String ub(const String& label, const String& url) {
+  return "{\"text\":\"" + label + "\",\"url\":\"" + url + "\"}";
 }
 
 struct Kb {
@@ -953,33 +938,23 @@ static void showFirmwareMenu(const String& chat, const String& note) {
   bool allowed = Controller::otaAllowed();
   bool gh = Controller::githubConfigured();
 
-  String text = "⬆️ Прошивка\nВерсія: " + String(Controller::firmwareVersion()) +
-                " (збірка " + Controller::firmwareBuild() + ")\n";
-  text += allowed ? "🔓 Оновлення по мережі: дозволено\n" : "🔒 Оновлення по мережі: ЗАБОРОНЕНО (відкат працює й так)\n";
-  if (Controller::otaAvailable())
-    text += "Місце під прошивку: до " + String(Controller::otaMaxImageSize() / 1024) + " КБ.\n";
-  else
-    text += "⚠️ Оновлення по мережі НЕДОСТУПНЕ — у таблиці розділів немає другого слота. "
-            "Один раз прошій кабелем зі схемою розділів «OTA» (PlatformIO: board_build.partitions = min_spiffs.csv).\n";
-  text += Controller::otaSignatureRequired()
-          ? "🔏 Підпис прошивки: вимагається ✅ (чужий або змінений файл не пройде)\n"
-          : "⚠️ Підпис прошивки не налаштовано: підійде будь-який файл від власника чи з GitHub. Увімкнути: tools/gen_signing_key.py (див. OTA.md)\n";
-  if (gh) text += String("GitHub: ") + Controller::githubRepo() + (Controller::otaNotifyEnabled() ? " · повідомляю про нові версії\n" : "\n");
-  else text += "GitHub не підключено (GITHUB_REPO у secrets.h) — оновлення лише файлом у чат.\n";
+  String text = "⬆️ Прошивка " + String(Controller::firmwareVersion()) + "\n";
+  if (!allowed) text += "🔒 Мережеві оновлення вимкнено.\n";
+  if (!Controller::otaAvailable())
+    text += "⚠️ OTA недоступне — потрібне прошивання кабелем зі схемою OTA.\n";
   if (ghHave) {
     if (ghRel.newer) {
-      text += "\n🆕 Доступна " + ghRel.tag + " (" + String(ghRel.assetSize / 1024) + " КБ)";
-      if (ghRel.notes.length()) text += "\n" + ghRel.notes;
-      text += "\n";
+      text += "🆕 Доступна " + ghRel.tag + ".\n";
     } else {
-      text += "\n✅ Остання версія на GitHub: " + ghRel.tag + " — оновлення не потрібне.\n";
+      text += "✅ Версія актуальна.\n";
     }
+  } else if (!gh) {
+    text += "GitHub не налаштовано.\n";
   }
-  if (Controller::otaPendingConfirmation())
-    text += "\n🧪 Нова прошивка ще на випробуванні: якщо вона аварійно перезавантажуватиметься, я сама поверну попередню.\n";
-  String uploadName = Controller::otaSignatureRequired() ? "підписаний firmware.signed.bin" : "firmware.bin";
-  text += "\nЯк оновити: або «🔍 Перевірити GitHub», або надішли сюди файл " + uploadName +
-          " як документ (скріпка → Файл). Я попрошу підтвердження, завантажу, перевірю й перезавантажусь.";
+  if (gh) text += "🔗 https://github.com/" + String(Controller::githubRepo()) + "\n";
+  if (!Controller::otaSignatureRequired()) text += "⚠️ Перевірка підпису вимкнена.\n";
+  if (Controller::otaPendingConfirmation()) text += "🧪 Нова прошивка ще проходить перевірку.\n";
+  text += gh ? "\nПеревір GitHub або надішли файл прошивки." : "\nНадішли файл прошивки.";
 
   Kb k;
   if (allowed && gh && Controller::otaAvailable()) {
@@ -1226,12 +1201,19 @@ static void showInviteMenu(const String& chat, const String& note) {
   Kb k;
 
   if (Users::inviteActive()) {
-    text = "🎟 Запрошення на роль: " + String(Users::roleIcon(Users::inviteRole())) + " " +
-           Users::roleName(Users::inviteRole()) + "\n\n" +
-           "Код:  " + Users::inviteCode() + "\n\n" +
-           "Діє ще " + fmtDuration(Users::inviteSecondsLeft()) + ", працює один раз.\n" +
-           "Людині треба відкрити цього бота в Telegram і надіслати йому цей код (або «/start " + Users::inviteCode() + "»).\n" +
-           "Не публікуй код у загальних чатах.";
+    String code = Users::inviteCode();
+    text = "🎟 " + String(Users::roleIcon(Users::inviteRole())) + " " + Users::roleName(Users::inviteRole()) +
+           "\nКод: " + code + "\nДіє ще " + fmtDuration(Users::inviteSecondsLeft()) + ", одноразове.";
+    String username;
+    if (telegramBotUsername(username)) {
+      String botLink = "https://t.me/" + username + "?start=" + code;
+      String shareLink = "https://t.me/share/url?url=https%3A%2F%2Ft.me%2F" + username + "%3Fstart%3D" + code;
+      text += "\nНадішли людині посилання — вона натисне Start:\n" + botLink;
+      k.add(ub("📤 Поділитися запрошенням", shareLink));
+    } else {
+      text += "\nВідкрий цього бота й надішли йому код або «/start " + code + "».";
+    }
+    text += "\nНе публікуй запрошення у загальних чатах.";
     k.add(ib("❌ Скасувати запрошення", "ivx"));
   } else {
     text = "➕ Нове запрошення\nОбери роль для нової людини:\n"
@@ -1739,14 +1721,14 @@ static String replyKeyboardAction(const String& text) {
     case SCREEN_SETTINGS:
       if (text == BTN_HOPPER || text.startsWith("🪣 Бункер:")) return "sh";
       if (text == BTN_SCHED || text.startsWith("📅 Розклад:")) return "ss";
-      if (text == "🌀 Розмір порції" || text.startsWith("🌀 Порція:")) return "port";
+      if (text == "🌀 Порція" || text == "🌀 Розмір порції" || text.startsWith("🌀 Порція:")) return "port";
       if (text == "🔌 Датчики") return "mod";
       if (text == "👥 Користувачі") return "us";
       if (text == "⬆️ Прошивка" || text.startsWith("⬆️ Прошивка:")) return "fw";
       if (text == "💡 Світлодіод" || text.startsWith("⚫ Світлодіод:") ||
           text.startsWith("🔴 Світлодіод:") || text.startsWith("💡 Світлодіод:")) return "led";
       if (text == "🧭 Майстер") return "wz";
-      if (text == "🔌 API та інтеграції" || text.startsWith("🔌 API:")) return "api";
+      if (text == "🔌 API" || text == "🔌 API та інтеграції" || text.startsWith("🔌 API:")) return "api";
       if (text == "🔐 Сертифікати" || text.startsWith("🔐 TLS:") || text.startsWith("🔓 TLS:")) return "tls";
       break;
     case SCREEN_MODULES:
