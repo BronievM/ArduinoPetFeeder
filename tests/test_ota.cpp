@@ -112,6 +112,10 @@ int main() {
   CHECK(Ota::compareVersions("v1.2.0", "1.0.0") == 1 && Ota::compareVersions("1.0.0", "v1.0.0") == 0);
   CHECK(Ota::compareVersions("1.10.0", "1.9.9") == 1 && Ota::compareVersions("1.0", "1.0.0") == 0);
   CHECK(Ota::compareVersions("2.0.0-beta", "1.9") == 1 && Ota::compareVersions("1.0.0", "1.0.1") == -1);
+  CHECK(Ota::compareVersions("1.0.6a", "1.0.6") == 1);
+  CHECK(Ota::compareVersions("1.0.6b", "1.0.6a") == 1);
+  CHECK(Ota::compareVersions("1.0.7", "1.0.6z") == 1);
+  CHECK(Ota::compareVersions("v1.0.6a", "1.0.6a") == 0);
   CHECK(Ota::compareVersions("garbage", "1.0.0") == -1);
 
   printf("6) GitHub: розбір релізу (з пробілами й мінімізований), помилки\n");

@@ -244,10 +244,13 @@ int main() {
   const std::string REL = std::string("{\"tag_name\":\"v9.9.9\",\"assets\":[{\"name\":\"firmware.bin\",\"size\":300000,\"browser_download_url\":\"https://github.com/owner/repo/releases/download/v9.9.9/firmware.bin\"}],\"body\":\"Нове: порція в грамах\"}");
   g_pages["https://api.github.com/repos/owner/repo/releases/latest"] = REL;
   hw.hour = 13; hw.minute = 57;                                                                  // до подачі 14:00 лишилось 3 хв
+  m = g_sent.size();
   cb("111", "fwc", PANEL("111"));
   CHECK(has(lastText("111"), "найближча подача") && !has(lastText("111"), "v9.9.9"));
   hw.hour = 12; hw.minute = 0;
+  m = g_sent.size();
   cb("111", "fwc", PANEL("111"));
+  CHECK(shownTo(m, "111", "Перевіряю GitHub") >= 1);
   CHECK(has(lastText("111"), "Знайдено нову версію v9.9.9") && has(lastText("111"), "Нове: порція в грамах") && anyButton("111", "fwi"));
   cb("111", "fwi", PANEL("111")); CHECK(has(lastText("111"), "Встановити v9.9.9"));
   g_net.reset(); g_net.data = image(300000); Update.reset(); g_restarts = 0;

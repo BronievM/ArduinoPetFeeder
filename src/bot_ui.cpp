@@ -1903,7 +1903,10 @@ static void handleCallback(const String& chat, const String& data, int msgId, co
   cbId = queryId;
   cbMsgId = msgId;
 
-  answerNow(data == "r" ? "🔄 Оновлюю..." : "");   // одразу знімаємо «годинник» з кнопки
+  String callbackToast;
+  if (data == "r") callbackToast = "🔄 Оновлюю...";
+  else if (data == "fwc") callbackToast = "🔍 Перевіряю GitHub...";
+  answerNow(callbackToast);                         // одразу знімаємо «годинник» з кнопки
   clearNotice(chat);
 
   // Кнопки сповіщення про ресет/відключення: це не панель, її не «усиновлюємо».
@@ -2200,6 +2203,7 @@ static void handleCallback(const String& chat, const String& data, int msgId, co
   } else if (data == "fwc") {
     String why, err;
     if (!Controller::otaCanStart(why)) { showFirmwareMenu(chat, "⏳ Зараз не можна: " + why + "."); return; }
+    showBusy(chat, "🔍 Перевіряю GitHub…\nЦе може зайняти до 15 секунд.");
     ghHave = Controller::otaCheckGithub(ghRel, err);
     ghAt = millis();
     if (!ghHave) showFirmwareMenu(chat, "❌ " + err + ".");

@@ -148,7 +148,7 @@ bool githubUrlAllowed(const String& url) {
   return url.startsWith(prefix);
 }
 
-// "v1.2.3-beta" → {1,2,3,0}; суфікс після числових частин ігноруємо.
+// "v1.2.3-beta" → {1,2,3,0}; літерний суфікс порівнюється окремо.
 static void parseVersion(const String& v, int out[4]) {
   for (int i = 0; i < 4; i++) out[i] = 0;
   unsigned i = 0;
@@ -172,6 +172,36 @@ int compareVersions(const String& a, const String& b) {
     if (x[i] < y[i]) return -1;
     if (x[i] > y[i]) return 1;
   }
+
+  // Літерні патч-релізи йдуть після базової версії:
+  // 1.0.6 < 1.0.6a < 1.0.6b < 1.0.7.
+  auto suffix = [](const String& v) {
+    unsigned i = 0;
+    if (i < v.length() && (v[i] == 'v' || v[i] == 'V')) i++;
+    while (i < v.length()) {
+      if (v[i] >= '0' && v[i] <= '9') {
+        i++;
+        continue;
+      }
+      if (v[i] == '.') {
+        i++;
+        continue;
+      }
+      break;
+    }
+    String s = v.substring(i);
+    s.toLowerCase();
+    s.trim();
+    if (s.startsWith("-") || s.startsWith("_")) s.remove(0, 1);
+    s.trim();
+    return s;
+  };
+  String sa = suffix(a);
+  String sb = suffix(b);
+  if (sa.length() == 0 && sb.length() > 0) return -1;
+  if (sa.length() > 0 && sb.length() == 0) return 1;
+  if (sa < sb) return -1;
+  if (sa > sb) return 1;
   return 0;
 }
 
